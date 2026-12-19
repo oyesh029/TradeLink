@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
-import '../../state/trade_state.dart';
-import '../../theme/app_colors.dart';
-import '../../widgets/theme_toggle_button.dart';
 
+import '../../models/trade_models.dart';
+import '../../services/supabase/supabase_backend.dart';
+import '../../state/trade_state.dart';
+import '../../widgets/glass/glass.dart';
+
+/// Module 16: HS classification, a duty estimate and the clearance checklist.
 class CustomsHsScreen extends StatefulWidget {
   const CustomsHsScreen({super.key});
 
@@ -11,61 +14,18 @@ class CustomsHsScreen extends StatefulWidget {
 }
 
 class _CustomsHsScreenState extends State<CustomsHsScreen> {
-  final _searchController = TextEditingController(text: 'LED panel light');
+  double _cifValue = 50000;
 
-  void _showExportPdfDialog() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: context.cardColor,
-        title: Row(
-          children: [
-            const Icon(Icons.verified, color: AppColors.tradeTeal, size: 24),
-            const SizedBox(width: 8),
-            Text(
-              'Customs Checklist Export',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: context.textPrimary),
-            ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Pakistan Single Window (PSW) & GCC Compliance Dossier',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: context.textPrimary),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Includes tariff schedule HS 9405.42 (Duty 11%, Sales Tax 18%, ACD 2%, WHT 5.5%) alongside signed 5-point verification checks for container clearance.',
-              style: TextStyle(fontSize: 12, color: context.textSecondary),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('Close', style: TextStyle(color: context.textSecondary)),
-          ),
-          ElevatedButton.icon(
-            onPressed: () {
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Customs Compliance Checklist PDF downloaded!'),
-                  backgroundColor: AppColors.successGreen,
-                ),
-              );
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.tradeTeal,
-              foregroundColor: Colors.white,
-            ),
-            icon: const Icon(Icons.download, size: 16),
-            label: const Text('Download PDF'),
-          ),
-        ],
+  void _pickHsCode() {
+    final state = TradeStateInherited.of(context);
+    showGlassSheet<void>(
+      context,
+      title: 'HS code lookup',
+      builder: (sheetContext) => _HsSearch(
+        onSelected: (code) {
+          state.selectHsCode(code);
+          Navigator.pop(sheetContext);
+        },
       ),
     );
   }
@@ -74,222 +34,142 @@ class _CustomsHsScreenState extends State<CustomsHsScreen> {
   Widget build(BuildContext context) {
     final state = TradeStateInherited.of(context);
     final hs = state.verifiedHsCode;
-    final isDark = context.isDark;
+    final checklist = state.customsChecklist;
+    final duty = _cifValue * hs.totalDutyPct / 100;
+    final done = checklist.where((c) => c.isChecked).length;
 
-    return Scaffold(
-      backgroundColor: context.canvasColor,
-      appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new, size: 20, color: Colors.white),
-          tooltip: 'Back to Dashboard',
-          onPressed: () {
-            if (Navigator.canPop(context)) {
-              Navigator.pop(context);
-            }
-          },
-        ),
-        title: const Text('Customs & HS Code Tariff'),
-        actions: const [
-          ThemeToggleButton(transparentBackground: true),
-          SizedBox(width: 8),
-        ],
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Search Bar
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: context.cardColor,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: context.borderColor),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'PSW Tariff Schedule Lookup',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: context.textPrimary),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _searchController,
-                    style: TextStyle(fontSize: 13, color: context.textPrimary),
-                    decoration: InputDecoration(
-                      hintText: 'Search product keyword (e.g. LED panel light) or HS code...',
-                      hintStyle: TextStyle(fontSize: 12, color: context.textSecondary),
-                      prefixIcon: Icon(Icons.search, size: 20, color: context.textSecondary),
-                      filled: true,
-                      fillColor: context.surfaceColor,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: context.borderColor)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: context.borderColor)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Verified HS Match Card
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: context.cardColor,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isDark ? AppColors.tradeTeal.withValues(alpha: 0.6) : AppColors.tradeTeal.withValues(alpha: 0.4),
-                  width: 1.5,
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: isDark ? const Color(0xFF1E293B) : AppColors.deepNavy,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: isDark ? const Color(0xFF38BDF8) : Colors.transparent),
-                            ),
-                            child: Text(
-                              'HS ${hs.hsCode}',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: isDark ? const Color(0xFF38BDF8) : Colors.white,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          const Row(
-                            children: [
-                              Icon(Icons.check_circle, size: 16, color: AppColors.successGreen),
-                              SizedBox(width: 4),
-                              Text('Verified Match (PSW)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.successGreen)),
-                            ],
-                          ),
-                        ],
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: isDark ? AppColors.tradeTeal.withValues(alpha: 0.2) : AppColors.tealTint,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          'Total Tariff: ${hs.totalDutyPct}%',
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.tradeTeal),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    hs.description,
-                    style: TextStyle(fontSize: 13, color: context.textPrimary, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 14),
-                  Divider(height: 1, color: context.borderColor),
-                  const SizedBox(height: 12),
-
-                  // Duty Breakdown Grid
-                  Row(
-                    children: [
-                      Expanded(child: _buildDutyCol('Customs Duty', '${hs.customsDutyPct}%', context)),
-                      Expanded(child: _buildDutyCol('Sales Tax / VAT', '${hs.salesTaxPct}%', context)),
-                      Expanded(child: _buildDutyCol('Additional Duty', '${hs.additionalDutyPct}%', context)),
-                      Expanded(child: _buildDutyCol('Withholding Tax', '${hs.withholdingTaxPct}%', context)),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-
-            // Pre-Shipment Compliance Checklist
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return GlassScaffold(
+      title: 'Customs',
+      subtitle: 'HS ${hs.hsCode}',
+      actions: [
+        GlassIconButton(icon: Icons.search_rounded, tooltip: 'Find HS code', onPressed: _pickHsCode),
+      ],
+      body: ListView(
+        padding: Glass.pagePadding,
+        children: [
+          GlassCard(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text('Estimated duties', style: TextStyle(fontSize: 13, color: Glass.muted(context))),
+                const SizedBox(height: 6),
                 Text(
-                  'Pre-Shipment Compliance Checklist',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: context.textPrimary),
+                  money(duty),
+                  style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700, letterSpacing: -1, color: Glass.text(context)),
                 ),
+                const SizedBox(height: 2),
                 Text(
-                  '${state.customsChecklist.where((x) => x.isChecked).length} of ${state.customsChecklist.length} Verified',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.tradeTeal),
+                  '${hs.totalDutyPct.toStringAsFixed(1)}% of ${money(_cifValue)} CIF',
+                  style: TextStyle(fontSize: 12.5, color: Glass.muted(context)),
                 ),
+                Slider(
+                  value: _cifValue,
+                  min: 5000,
+                  max: 500000,
+                  divisions: 99,
+                  onChanged: (v) => setState(() => _cifValue = v),
+                ),
+                Text(hs.description, style: TextStyle(fontSize: 13, height: 1.4, color: Glass.muted(context))),
               ],
             ),
-            const SizedBox(height: 10),
-
-            Material(
-              color: context.cardColor,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: context.borderColor),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: ListView.separated(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: state.customsChecklist.length,
-                separatorBuilder: (_, __) => Divider(height: 1, color: context.borderColor),
-                itemBuilder: (context, index) {
-                  final item = state.customsChecklist[index];
-                  return CheckboxListTile(
-                    value: item.isChecked,
-                    activeColor: AppColors.tradeTeal,
-                    title: Text(
-                      item.title,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: item.isChecked ? FontWeight.w700 : FontWeight.w500,
-                        color: item.isChecked ? context.textSecondary : context.textPrimary,
-                        decoration: item.isChecked ? TextDecoration.lineThrough : null,
-                      ),
-                    ),
-                    onChanged: (_) => state.toggleComplianceItem(index),
-                  );
-                },
-              ),
+          ),
+          const SizedBox(height: 10),
+          SectionHeader('Clearance checklist · $done/${checklist.length}'),
+          GlassCard(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              children: [
+                for (var i = 0; i < checklist.length; i++)
+                  CheckboxListTile(
+                    value: checklist[i].isChecked,
+                    onChanged: (_) => state.toggleComplianceItem(i),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(checklist[i].title, style: const TextStyle(fontSize: 14)),
+                  ),
+              ],
             ),
-            const SizedBox(height: 20),
-
-            // Export Action Button
-            ElevatedButton.icon(
-              onPressed: _showExportPdfDialog,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: isDark ? AppColors.tradeTeal : AppColors.deepNavy,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                minimumSize: const Size(double.infinity, 50),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              icon: const Icon(Icons.picture_as_pdf, color: Colors.white),
-              label: const Text('Generate Customs Checklist as PDF', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
+}
 
-  Widget _buildDutyCol(String label, String value, BuildContext context) {
+/// Searches the tariff catalogue: Supabase `hs_codes` when online, otherwise
+/// the bundled catalogue.
+class _HsSearch extends StatefulWidget {
+  final ValueChanged<HsCodeModel> onSelected;
+  const _HsSearch({required this.onSelected});
+
+  @override
+  State<_HsSearch> createState() => _HsSearchState();
+}
+
+class _HsSearchState extends State<_HsSearch> {
+  List<HsCodeModel> _results = const [];
+  bool _loading = false;
+  int _query = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_results.isEmpty && !_loading) _search('');
+  }
+
+  Future<void> _search(String text) async {
+    final ticket = ++_query;
+    final state = TradeStateInherited.of(context);
+    if (!SupabaseBackend.instance.isReady) {
+      setState(() => _results = state.searchLocalHsCodes(text));
+      return;
+    }
+    setState(() => _loading = true);
+    List<HsCodeModel> results;
+    try {
+      results = await SupabaseBackend.instance.searchHsCodes(text);
+    } catch (_) {
+      results = state.searchLocalHsCodes(text);
+    }
+    if (!mounted || ticket != _query) return;
+    setState(() {
+      _results = results;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(label, style: TextStyle(fontSize: 10, color: context.textSecondary)),
-        const SizedBox(height: 3),
-        Text(value, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: context.textPrimary)),
+        TextField(
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'Code or product, e.g. 8517 or rice',
+            prefixIcon: Icon(Icons.search_rounded),
+          ),
+          onChanged: _search,
+        ),
+        const SizedBox(height: 12),
+        if (_loading) const LinearProgressIndicator(minHeight: 2),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 360),
+          child: _results.isEmpty
+              ? const EmptyState(icon: Icons.search_off_rounded, message: 'No matching HS codes')
+              : ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final h in _results)
+                      GlassTile(
+                        icon: Icons.qr_code_2_rounded,
+                        title: h.hsCode,
+                        subtitle: '${h.description} · ${h.totalDutyPct.toStringAsFixed(1)}% total',
+                        onTap: () => widget.onSelected(h),
+                      ),
+                  ],
+                ),
+        ),
       ],
     );
   }

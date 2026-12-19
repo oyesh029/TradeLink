@@ -12,14 +12,22 @@ class AppColors {
   static const Color infoBlue = Color(0xFF3C78E6);
 
   // Backgrounds & Neutrals
-  static const Color canvasLight = Color(0xFFF8F9FC);
-  static const Color cardLight = Colors.white;
-  static const Color canvasDark = Color(0xFF0B132B);
-  static const Color cardDark = Color(0xFF1C2541);
-  static const Color surfaceDark = Color(0xFF131A2E);
-  static const Color cardBackgroundDark = Color(0xFF1C2541);
-  static const Color borderDark = Color(0xFF334155);
-  static const Color borderLight = Color(0xFFE2E8F0);
+  // Glass system: page canvases are transparent so the shared gradient
+  // background (see widgets/glass/glass.dart) shows through every screen;
+  // cards and surfaces are translucent frosted layers.
+  static const Color canvasLight = Color(0x00000000);
+  static const Color cardLight = Color(0xA6FFFFFF);
+  static const Color canvasDark = Color(0x00000000);
+  static const Color cardDark = Color(0x17FFFFFF);
+  static const Color surfaceDark = Color(0x0FFFFFFF);
+  static const Color cardBackgroundDark = Color(0x17FFFFFF);
+  static const Color borderDark = Color(0x24FFFFFF);
+  static const Color borderLight = Color(0xE6FFFFFF);
+
+  // Near-opaque frosted colours for dialogs and sheets (must stay readable
+  // above a dimmed barrier).
+  static const Color sheetLight = Color(0xF5F6F8FC);
+  static const Color sheetDark = Color(0xF20D1730);
   static const Color warningAmber = Color(0xFFF59E0B);
 
   // Text Semantic Colors
@@ -47,7 +55,7 @@ class AppColors {
       isDark(context) ? canvasDark : canvasLight;
 
   static Color surface(BuildContext context) =>
-      isDark(context) ? surfaceDark : const Color(0xFFF1F5F9);
+      isDark(context) ? surfaceDark : const Color(0x80FFFFFF);
 
   static Color border(BuildContext context) =>
       isDark(context) ? borderDark : borderLight;
@@ -63,7 +71,7 @@ extension TradeThemeX on BuildContext {
   bool get isDark => Theme.of(this).brightness == Brightness.dark;
   Color get canvasColor => isDark ? AppColors.canvasDark : AppColors.canvasLight;
   Color get cardColor => isDark ? AppColors.cardDark : AppColors.cardLight;
-  Color get surfaceColor => isDark ? AppColors.surfaceDark : const Color(0xFFF1F5F9);
+  Color get surfaceColor => isDark ? AppColors.surfaceDark : const Color(0x80FFFFFF);
   Color get borderColor => isDark ? AppColors.borderDark : AppColors.borderLight;
   Color get textPrimary => isDark ? AppColors.textPrimaryDark : AppColors.deepNavy;
   Color get textSecondary => isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;

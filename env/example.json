@@ -1,0 +1,8 @@
+{
+  "APP_ENV": "production",
+  "SUPABASE_URL": "https://YOUR-PROJECT-REF.supabase.co",
+  "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_or_anon_key",
+  "SUPABASE_DOCUMENTS_BUCKET": "trade-documents",
+  "SUPPORT_EMAIL": "you@example.com",
+  "PRIVACY_POLICY_URL": "https://github.com/oyesh029/TradeLink/blob/main/PRIVACY.md"
+}

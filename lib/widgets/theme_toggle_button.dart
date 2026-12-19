@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../state/trade_state.dart';
 import '../theme/app_colors.dart';
+import 'glass/glass.dart';
 
 class ThemeToggleButton extends StatelessWidget {
   final bool transparentBackground;
@@ -23,9 +24,7 @@ class ThemeToggleButton extends StatelessWidget {
       tradeState = null;
     }
 
-    final isDark = tradeState != null
-        ? tradeState.isDarkMode
-        : Theme.of(context).brightness == Brightness.dark;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final tooltipText = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
 
@@ -50,29 +49,13 @@ class ThemeToggleButton extends StatelessWidget {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: transparentBackground
-                    ? (isDark
-                        ? Colors.white.withValues(alpha: 0.12)
-                        : Colors.white.withValues(alpha: 0.20))
-                    : (isDark
-                        ? AppColors.cardDark
-                        : Colors.white),
+                    ? Colors.white.withValues(alpha: isDark ? 0.10 : 0.20)
+                    : Glass.fill(context),
                 border: Border.all(
                   color: transparentBackground
                       ? Colors.white.withValues(alpha: 0.25)
-                      : (isDark
-                          ? const Color(0xFF2E3856)
-                          : const Color(0xFFE2E8F0)),
-                  width: 1.2,
+                      : Glass.stroke(context),
                 ),
-                boxShadow: transparentBackground
-                    ? []
-                    : [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.06),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
               ),
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 250),
@@ -84,7 +67,7 @@ class ThemeToggleButton extends StatelessWidget {
                   isDark ? Icons.light_mode_rounded : Icons.dark_mode_outlined,
                   key: ValueKey<bool>(isDark),
                   size: size * 0.52,
-                  color: isDark ? AppColors.gold : AppColors.deepNavy,
+                  color: isDark ? AppColors.gold : Glass.text(context),
                 ),
               ),
             ),

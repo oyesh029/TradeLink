@@ -1,0 +1,349 @@
+rules_version = '2';
+
+// =============================================================================
+// TradeLink - Cloud Firestore Security Rules (COMSATS MAD Lab Assignment 4)
+// =============================================================================
+//
+// Assumed Data Model
+// ------------------
+// 1. Collection: /users/{userId}
+//    Document ID: Firebase Auth UID (request.auth.uid)
+//    Access: Owner-only read, create, update, delete (account deletion).
+//    Fields:
+//      - fullName:    string (required, 2..60 chars)
+//      - email:       string (required, 5..100 chars, valid email format)
+//      - phone:       string (required, 0..25 chars)
+//      - companyName: string (required, 0..80 chars)
+//      - role:        string (required, 'agent' | 'importer' | 'exporter' | 'admin',
+//                             immutable after creation; display persona only - grants
+//                             no elevated Firestore permissions)
+//      - createdAt:   timestamp (optional; must equal request.time on create, immutable on update)
+//      - updatedAt:   timestamp (optional; must equal request.time when written)
+//
+// 2. Subcollection: /users/{userId}/clients/{clientId}
+//    Document ID: Auto-generated client document ID
+//    Access: Owner-only read (get & list), create, update, delete.
+//    Fields (all 16 fields required; no extraneous fields permitted):
+//      - companyName:      string (2..50 chars)
+//      - companyNameLower: string (2..50 chars)
+//      - contactPerson:    string (2..50 chars)
+//      - email:            string (5..100 chars, valid email format)
+//      - phone:            string (10..20 chars)
+//      - phoneNormalized:  string (10..15 chars)
+//      - country:          string (2..40 chars)
+//      - role:             string ('Importer' | 'Exporter')
+//      - status:           string ('Active' | 'Pending' | 'Inactive')
+//      - tradeVolumeUsd:   number (int or float, > 0 and <= 100000000)
+//      - totalDeals:       int (>= 1 and <= 10000)
+//      - rating:           number (int or float, >= 1.0 and <= 5.0)
+//      - isVerified:       bool
+//      - paymentTerms:     string (2..40 chars)
+//      - createdAt:        timestamp (== request.time on create; immutable on update)
+//      - updatedAt:        timestamp (== request.time on create and update)
+//
+// 3. Subcollection: /users/{userId}/suppliers/{supplierId}
+//    Access: Owner-only read, create, update, delete.
+//    Fields (all required; no extraneous fields permitted):
+//      - companyName, companyNameLower: string (2..60 chars)
+//      - country, city:   string (2..60 chars)
+//      - category:        'Electronics' | 'Textiles' | 'Food' | 'Steel' | 'Other'
+//      - badge:           'STANDARD' | 'VERIFIED' | 'GOLD'
+//      - rating:          number (1.0..5.0)
+//      - mainProducts:    string (0..200 chars)
+//      - minOrderValue:   number (0..100000000)
+//      - leadTimeDays:    int (1..365)
+//      - createdAt:       timestamp (== request.time on create; immutable)
+//      - updatedAt:       timestamp (== request.time on every write)
+//
+// 4. Subcollection: /users/{userId}/tasks/{taskId}
+//    Access: Owner-only read, create, update, delete.
+//    Fields (all required; no extraneous fields permitted):
+//      - title:     string (2..120 chars)
+//      - dueText:   string (0..40 chars)
+//      - priority:  'Normal' | 'High' | 'Urgent'
+//      - isDone:    bool
+//      - createdAt: timestamp (== request.time on create; immutable)
+//      - updatedAt: timestamp (== request.time on every write)
+//
+// 5. Live trade workspace: /users/{userId}/{collection}/{docId}
+//    collection ∈ rfqs, quotations, chat_messages, orders, shipments, documents,
+//                 ledger_entries, invoices, notifications, disputes,
+//                 sanctions_screenings, letters_of_credit, inspections, workspace
+//    Written by the app's sync layer (lib/services/sync/firestore_trade_sync.dart).
+//    Access: Owner-only read, create, update, delete.
+//    Every document must carry:
+//      - ownerUid: string (== userId; prevents writing into another account)
+//      - syncedAt: timestamp (== request.time, server clock)
+//      - sortKey:  int (optional; list ordering)
+//    and hold at most 40 top-level fields.
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Helper Functions
+    // =========================================================================
+
+    // Verify request comes from a signed-in Firebase Auth user.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Verify the authenticated user owns the path scoped by {userId}.
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check that a string value meets minimum and maximum length bounds.
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate basic email structure and length bounds.
+    function isValidEmail(email) {
+      return isValidString(email, 5, 100)
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Check that a numeric value (int or float) falls within (minExclusive, maxInclusive].
+    function isNumberInExclusiveMinRange(val, minVal, maxVal) {
+      return (val is int || val is float) && val > minVal && val <= maxVal;
+    }
+
+    // Check that a numeric value (int or float) falls within [minInclusive, maxInclusive].
+    function isNumberInInclusiveRange(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    // Check that an integer falls within [minInclusive, maxInclusive].
+    function isIntInRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    // =========================================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // =========================================================================
+
+    // Validate /users/{userId} profile schema and field constraints.
+    function isValidUserProfile(data) {
+      let allowedFields = [
+        'fullName',
+        'email',
+        'phone',
+        'companyName',
+        'role',
+        'createdAt',
+        'updatedAt'
+      ];
+      let requiredFields = [
+        'fullName',
+        'email',
+        'phone',
+        'companyName',
+        'role'
+      ];
+
+      return data.keys().hasOnly(allowedFields)
+        && data.keys().hasAll(requiredFields)
+        && isValidString(data.fullName, 2, 60)
+        && isValidEmail(data.email)
+        && isValidString(data.phone, 0, 25)
+        && isValidString(data.companyName, 0, 80)
+        && data.role is string
+        && data.role in ['agent', 'importer', 'exporter', 'admin']
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Validate optional server timestamps on /users/{userId} creation.
+    function isValidUserCreateTimestamps(data) {
+      return (!('createdAt' in data) || data.createdAt == request.time)
+        && (!('updatedAt' in data) || data.updatedAt == request.time);
+    }
+
+    // Enforce immutable createdAt and server-time updatedAt on /users/{userId} updates.
+    function isValidUserUpdateTimestamps(newData, oldData) {
+      let createdAtPreserved =
+        (!('createdAt' in oldData) && !('createdAt' in newData))
+        || ('createdAt' in oldData && 'createdAt' in newData && newData.createdAt == oldData.createdAt);
+
+      let updatedAtValid =
+        !('updatedAt' in newData)
+        || !newData.diff(oldData).affectedKeys().hasAny(['updatedAt'])
+        || newData.updatedAt == request.time;
+
+      return createdAtPreserved && updatedAtValid;
+    }
+
+    // Validate /users/{userId}/clients/{clientId} schema, types, enums, and bounds.
+    function isValidClient(data) {
+      let allowedFields = [
+        'companyName',
+        'companyNameLower',
+        'contactPerson',
+        'email',
+        'phone',
+        'phoneNormalized',
+        'country',
+        'role',
+        'status',
+        'tradeVolumeUsd',
+        'totalDeals',
+        'rating',
+        'isVerified',
+        'paymentTerms',
+        'createdAt',
+        'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedFields)
+        && data.keys().hasAll(allowedFields)
+        && isValidString(data.companyName, 2, 50)
+        && isValidString(data.companyNameLower, 2, 50)
+        && isValidString(data.contactPerson, 2, 50)
+        && isValidEmail(data.email)
+        && isValidString(data.phone, 10, 20)
+        && isValidString(data.phoneNormalized, 10, 15)
+        && isValidString(data.country, 2, 40)
+        && data.role is string
+        && data.role in ['Importer', 'Exporter']
+        && data.status is string
+        && data.status in ['Active', 'Pending', 'Inactive']
+        && isNumberInExclusiveMinRange(data.tradeVolumeUsd, 0, 100000000)
+        && isIntInRange(data.totalDeals, 1, 10000)
+        && isNumberInInclusiveRange(data.rating, 1.0, 5.0)
+        && data.isVerified is bool
+        && isValidString(data.paymentTerms, 2, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // Validate /users/{userId}/suppliers/{supplierId}.
+    function isValidSupplier(data) {
+      let fields = [
+        'companyName', 'companyNameLower', 'country', 'city', 'category', 'badge',
+        'rating', 'mainProducts', 'minOrderValue', 'leadTimeDays', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasOnly(fields)
+        && data.keys().hasAll(fields)
+        && isValidString(data.companyName, 2, 60)
+        && data.companyNameLower == data.companyName.lower()
+        && isValidString(data.country, 2, 60)
+        && isValidString(data.city, 2, 60)
+        && data.category in ['Electronics', 'Textiles', 'Food', 'Steel', 'Other']
+        && data.badge in ['STANDARD', 'VERIFIED', 'GOLD']
+        && isNumberInInclusiveRange(data.rating, 1.0, 5.0)
+        && isValidString(data.mainProducts, 0, 200)
+        && isNumberInInclusiveRange(data.minOrderValue, 0, 100000000)
+        && isIntInRange(data.leadTimeDays, 1, 365)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // Validate /users/{userId}/tasks/{taskId}.
+    function isValidTask(data) {
+      let fields = ['title', 'dueText', 'priority', 'isDone', 'createdAt', 'updatedAt'];
+      return data.keys().hasOnly(fields)
+        && data.keys().hasAll(fields)
+        && isValidString(data.title, 2, 120)
+        && isValidString(data.dueText, 0, 40)
+        && data.priority in ['Normal', 'High', 'Urgent']
+        && data.isDone is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // Collections synced by the live trade workspace.
+    function isWorkspaceCollection(collection) {
+      return collection in [
+        'rfqs', 'quotations', 'chat_messages', 'orders', 'shipments', 'documents',
+        'ledger_entries', 'invoices', 'notifications', 'disputes',
+        'sanctions_screenings', 'letters_of_credit', 'inspections', 'workspace'
+      ];
+    }
+
+    function isValidWorkspaceDoc(data, userId) {
+      return data.ownerUid == userId
+        && data.syncedAt == request.time
+        && data.keys().size() <= 40
+        && (!('sortKey' in data) || data.sortKey is int);
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // User profile documents (contains PII: email, phone -> strictly owner-only).
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+
+      allow create: if isOwner(userId)
+        && isValidUserProfile(request.resource.data)
+        && isValidUserCreateTimestamps(request.resource.data);
+
+      allow update: if isOwner(userId)
+        && isValidUserProfile(request.resource.data)
+        && request.resource.data.role == resource.data.role
+        && isValidUserUpdateTimestamps(request.resource.data, resource.data);
+
+      // Owners may delete their profile (in-app account deletion).
+      allow delete: if isOwner(userId);
+
+      // Per-user Clients & Partners subcollection (strictly owner-scoped).
+      match /clients/{clientId} {
+        allow read: if isOwner(userId);
+
+        allow create: if isOwner(userId)
+          && isValidClient(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+
+        allow update: if isOwner(userId)
+          && isValidClient(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt;
+
+        allow delete: if isOwner(userId);
+      }
+
+      // Per-user Supplier directory.
+      match /suppliers/{supplierId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidSupplier(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidSupplier(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if isOwner(userId);
+      }
+
+      // Per-user Tasks.
+      match /tasks/{taskId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidTask(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidTask(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if isOwner(userId);
+      }
+
+      // Live trade workspace (one collection per module).
+      match /{collection}/{docId} {
+        allow read, delete: if isOwner(userId) && isWorkspaceCollection(collection);
+        allow create, update: if isOwner(userId)
+          && isWorkspaceCollection(collection)
+          && isValidWorkspaceDoc(request.resource.data, userId);
+      }
+    }
+
+    // =========================================================================
+    // Default Deny All Other Paths
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -311,6 +311,8 @@ class TradeDocumentModel {
   String status; // 'Approved', 'Pending', 'Rejected'
   final String uploadDate;
   final String orderNumber;
+  /// Path of the uploaded file in Supabase Storage (null for metadata-only docs).
+  final String? storagePath;
 
   TradeDocumentModel({
     required this.docId,
@@ -321,6 +323,7 @@ class TradeDocumentModel {
     required this.status,
     required this.uploadDate,
     required this.orderNumber,
+    this.storagePath,
   });
 }
 

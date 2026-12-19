@@ -375,7 +375,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Trade Dispute & Arbitration Center'), findsOneWidget);
+    expect(find.text('Disputes'), findsOneWidget);
 
     // 2. Module 27: Maritime Weather Radar Screen
     await tester.pumpWidget(
@@ -385,7 +385,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Maritime Weather & Port Radar'), findsOneWidget);
+    expect(find.text('Ports'), findsOneWidget);
 
     // 3. Module 28: Sanctions Compliance Screen
     await tester.pumpWidget(
@@ -395,7 +395,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Sanctions & AML Compliance'), findsOneWidget);
+    expect(find.text('Compliance'), findsOneWidget);
 
     // 4. Module 29: Letter of Credit Screen
     await tester.pumpWidget(
@@ -405,7 +405,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Letters of Credit (LC) Advisor'), findsOneWidget);
+    expect(find.text('Letters of Credit'), findsOneWidget);
 
     // 5. Module 30: Container Freight Screen
     await tester.pumpWidget(
@@ -415,7 +415,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Container Freight & Incoterms 2020'), findsOneWidget);
+    expect(find.text('Freight'), findsOneWidget);
 
     // 6. Module 31: PSI Quality Inspection Screen
     await tester.pumpWidget(
@@ -425,7 +425,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('PSI Quality Audit & AQL 2.5'), findsOneWidget);
+    expect(find.text('Inspections'), findsOneWidget);
 
     // 7. Settings Profile Screen
     await tester.pumpWidget(

@@ -1,5 +1,5 @@
 name: tradelink
-description: "A new Flutter project."
+description: "TradeLink — import / export commission agent platform (Flutter, Firebase, Supabase)."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -38,8 +38,13 @@ dependencies:
   sqflite: ^2.4.5
   path: ^1.9.1
   path_provider: ^2.1.6
-  sqflite_common_ffi: ^2.4.5
   local_auth: ^3.0.2
+  firebase_core: ^5.2.0
+  firebase_auth: ^7.1.0
+  cloud_firestore: ^7.3.0
+  supabase_flutter: ^2.18.5
+  file_picker: ^13.6.3
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

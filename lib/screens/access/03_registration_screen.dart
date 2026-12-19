@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import '../../database/local_database_service.dart';
 import '../../models/trade_models.dart';
+import '../../services/firebase_auth_service.dart';
 import '../../state/trade_state.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/client_validators.dart';
+import '../../widgets/glass/glass.dart';
 import '../../widgets/theme_toggle_button.dart';
+import '../insights/privacy_policy_screen.dart';
 import '../shell/main_shell.dart';
 
 class RegistrationScreen extends StatefulWidget {
@@ -14,430 +18,216 @@ class RegistrationScreen extends StatefulWidget {
 }
 
 class _RegistrationScreenState extends State<RegistrationScreen> {
-  final _nameController = TextEditingController(text: 'Awais Ahmad');
-  final _companyController = TextEditingController(text: 'Noor Trader');
-  final _phoneController = TextEditingController(text: '+92 300 1234567');
-  final _emailController = TextEditingController(text: 'awais@tradelink.pk');
-  final _passwordController = TextEditingController(text: 'SecretPass123!');
+  final _formKey = GlobalKey<FormState>();
+  final _nameController = TextEditingController();
+  final _companyController = TextEditingController();
+  final _phoneController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
   UserRole _role = UserRole.agent;
   bool _agreeTerms = true;
-  bool _enableFaceId = true;
+  bool _enableFaceId = false;
+  bool _isSubmitting = false;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _companyController.dispose();
+    _phoneController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _handleRegister() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    setState(() => _isSubmitting = true);
+
+    final rawPassword = _passwordController.text.trim();
+    final registeredPhone = _phoneController.text.trim();
+    final registeredEmail = _emailController.text.trim();
+    final fullName = _nameController.text.trim();
+    final companyName = _companyController.text.trim();
+
+    try {
+      String uid = 'usr-${DateTime.now().millisecondsSinceEpoch}';
+
+      if (FirebaseAuthService.instance.isFirebaseReady) {
+        final fbUser = await FirebaseAuthService.instance
+            .registerWithEmailAndPassword(
+          email: registeredEmail,
+          password: rawPassword,
+          fullName: fullName,
+          phone: registeredPhone,
+          companyName: companyName,
+          role: _role,
+        );
+        uid = fbUser.uid;
+      }
+
+      final newUser = UserProfile(
+        userId: uid,
+        fullName: fullName,
+        email: registeredEmail,
+        companyName: companyName,
+        phone: registeredPhone,
+        role: _role,
+        accountTier:
+            _role == UserRole.admin ? 'Superadmin' : 'Verified Firebase Account',
+        faceIdLogin: _enableFaceId,
+      );
+
+      await LocalDatabaseService.instance.registerUser(newUser, rawPassword);
+      await LocalDatabaseService.instance.saveLastSelectedRole(_role);
+
+      if (!mounted) return;
+      final state = TradeStateInherited.of(context);
+      state.setCurrentUser(newUser);
+
+      if (Navigator.canPop(context)) {
+        Navigator.pop(context, {
+          'registered': true,
+          'phone': registeredPhone,
+          'email': registeredEmail,
+          'password': rawPassword,
+          'role': _role,
+        });
+      } else {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const MainShell()),
+        );
+      }
+    } on AuthServiceException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: AppColors.alertRed,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    TradeState? tradeState;
-    try {
-      tradeState = TradeStateInherited.of(context);
-    } catch (_) {
-      tradeState = null;
-    }
-    final isDark = tradeState?.isDarkMode ?? (Theme.of(context).brightness == Brightness.dark);
-
-    return Scaffold(
-      backgroundColor: isDark ? AppColors.canvasDark : AppColors.canvasLight,
-      appBar: AppBar(
-        title: const Text('Create TradeLink Account'),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.pop(context),
-        ),
-        actions: const [
-          ThemeToggleButton(transparentBackground: true),
-          SizedBox(width: 8),
-        ],
-      ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Header Tagline
-              const Text(
-                'Join the Global B2B Broker Network',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.deepNavy,
-                  letterSpacing: -0.2,
-                ),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Select your organization role and enter company verification details.',
-                style: TextStyle(fontSize: 13, color: AppColors.textSecondaryLight),
-              ),
-              const SizedBox(height: 20),
-
-              // Role Selector Cards
-              Text(
-                'Select Business Role',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: isDark ? AppColors.textPrimaryDark : AppColors.deepNavy,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Row(
+    return GlassScaffold(
+      title: 'Create account',
+      subtitle: 'Join the TradeLink network',
+      actions: const [ThemeToggleButton()],
+      body: SingleChildScrollView(
+        padding: Glass.pagePadding,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _buildRoleSelectorCard(
-                    title: 'Agent',
-                    subtitle: 'Broker & Deals',
-                    icon: Icons.handshake_outlined,
-                    role: UserRole.agent,
-                    isDark: isDark,
+                  PillTabs(
+                    options: _roleLabels.values.toList(),
+                    selected: _roleLabels[_role]!,
+                    onChanged: (label) => setState(() {
+                      _role = _roleLabels.entries.firstWhere((e) => e.value == label).key;
+                    }),
                   ),
-                  const SizedBox(width: 8),
-                  _buildRoleSelectorCard(
-                    title: 'Importer',
-                    subtitle: 'Overseas Buyer',
-                    icon: Icons.flight_land_outlined,
-                    role: UserRole.importer,
-                    isDark: isDark,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  _buildRoleSelectorCard(
-                    title: 'Exporter',
-                    subtitle: 'Manufacturer',
-                    icon: Icons.factory_outlined,
-                    role: UserRole.exporter,
-                    isDark: isDark,
-                  ),
-                  const SizedBox(width: 8),
-                  _buildRoleSelectorCard(
-                    title: 'Administrator',
-                    subtitle: 'Full Governance',
-                    icon: Icons.admin_panel_settings_outlined,
-                    role: UserRole.admin,
-                    isDark: isDark,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-
-              // Form Container
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: isDark ? AppColors.cardDark : Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: isDark ? const Color(0xFF2E3856) : const Color(0xFFE2E8F0)),
-                ),
-                child: Column(
-                  children: [
-                    _buildTextField(
-                      controller: _nameController,
-                      label: 'Full Name',
-                      icon: Icons.person_outline,
-                      isDark: isDark,
-                    ),
-                    const SizedBox(height: 14),
-                    _buildTextField(
-                      controller: _companyController,
-                      label: 'Company Name',
-                      icon: Icons.business_outlined,
-                      isDark: isDark,
-                    ),
-                    const SizedBox(height: 14),
-                    _buildTextField(
-                      controller: _phoneController,
-                      label: 'Mobile Number (+ country code)',
-                      icon: Icons.phone_outlined,
-                      keyboardType: TextInputType.phone,
-                      isDark: isDark,
-                    ),
-                    const SizedBox(height: 14),
-                    _buildTextField(
-                      controller: _emailController,
-                      label: 'Business Email',
-                      icon: Icons.mail_outline,
-                      keyboardType: TextInputType.emailAddress,
-                      isDark: isDark,
-                    ),
-                    const SizedBox(height: 14),
-                    _buildTextField(
-                      controller: _passwordController,
-                      label: 'Password',
-                      icon: Icons.lock_outline,
-                      obscureText: true,
-                      isDark: isDark,
-                    ),
-                    const SizedBox(height: 10),
-
-                    // Password Strength Indicator
-                    Row(
+                  const SizedBox(height: 18),
+                  GlassCard(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
                       children: [
-                        Expanded(
-                          child: Container(
-                            height: 4,
-                            decoration: BoxDecoration(
-                              color: AppColors.successGreen,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Container(
-                            height: 4,
-                            decoration: BoxDecoration(
-                              color: AppColors.successGreen,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Container(
-                            height: 4,
-                            decoration: BoxDecoration(
-                              color: AppColors.successGreen,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        const Text(
-                          'Strong',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.successGreen,
-                          ),
-                        ),
+                        _field(_nameController, 'Full name', Icons.person_outline_rounded,
+                            ClientValidators.validateContactPerson),
+                        _field(_companyController, 'Company', Icons.business_outlined,
+                            ClientValidators.validateCompanyName),
+                        _field(_phoneController, 'Mobile (+ country code)', Icons.phone_outlined,
+                            ClientValidators.validatePhone,
+                            keyboardType: TextInputType.phone),
+                        _field(_emailController, 'Email', Icons.alternate_email_rounded,
+                            ClientValidators.validateEmail,
+                            keyboardType: TextInputType.emailAddress),
+                        _field(_passwordController, 'Password', Icons.lock_outline_rounded,
+                            ClientValidators.validatePassword,
+                            obscure: true, last: true),
                       ],
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // Checkbox Preferences
-              Material(
-                color: isDark ? AppColors.cardDark : Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(color: isDark ? const Color(0xFF2E3856) : const Color(0xFFE2E8F0)),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  child: Column(
-                  children: [
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      value: _enableFaceId,
-                      activeThumbColor: AppColors.tradeTeal,
-                      title: Text(
-                        'Enable Biometric Face ID Login',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: isDark ? AppColors.textPrimaryDark : AppColors.deepNavy,
-                        ),
-                      ),
-                      subtitle: Text(
-                        'Fast, cryptographic hardware-secured authentication',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
-                        ),
-                      ),
-                      onChanged: (val) => setState(() => _enableFaceId = val),
-                    ),
-                    Divider(color: isDark ? const Color(0xFF2E3856) : const Color(0xFFE2E8F0)),
-                    Row(
+                  ),
+                  const SizedBox(height: 14),
+                  GlassCard(
+                    blur: false,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                    child: Column(
                       children: [
-                        Checkbox(
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: _enableFaceId,
+                          title: const Text('Biometric sign-in', style: TextStyle(fontSize: 14.5)),
+                          onChanged: (val) => setState(() => _enableFaceId = val),
+                        ),
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          controlAffinity: ListTileControlAffinity.leading,
                           value: _agreeTerms,
-                          activeColor: AppColors.tradeTeal,
+                          title: Text(
+                            'I have read and agree to the Privacy Policy',
+                            style: TextStyle(fontSize: 13.5, color: Glass.muted(context)),
+                          ),
                           onChanged: (val) => setState(() => _agreeTerms = val ?? false),
                         ),
-                        Expanded(
-                          child: Text(
-                            'I agree to TradeLink Terms of Service & Cross-Border Data Privacy Policy',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
-                            ),
-                          ),
-                        ),
+                        const PrivacyPolicyLink(label: 'Read the privacy policy'),
                       ],
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 22),
+                  GlassButton(
+                    label: 'Create account',
+                    loading: _isSubmitting,
+                    onPressed: _agreeTerms ? _handleRegister : null,
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 20),
-
-              // Submit Button
-              ElevatedButton(
-                onPressed: _agreeTerms
-                    ? () async {
-                        final rawPassword = _passwordController.text.trim();
-                        final registeredPhone = _phoneController.text.trim();
-                        final registeredEmail = _emailController.text.trim();
-
-                        final newUser = UserProfile(
-                          userId: 'usr-${DateTime.now().millisecondsSinceEpoch}',
-                          fullName: _nameController.text.trim(),
-                          email: registeredEmail,
-                          companyName: _companyController.text.trim(),
-                          phone: registeredPhone,
-                          role: _role,
-                          accountTier: _role == UserRole.admin ? 'Superadmin' : 'Verified Enterprise',
-                          faceIdLogin: _enableFaceId,
-                        );
-
-                        await LocalDatabaseService.instance.registerUser(
-                          newUser,
-                          rawPassword,
-                        );
-                        await LocalDatabaseService.instance.saveLastSelectedRole(_role);
-
-                        if (!context.mounted) return;
-                        final state = TradeStateInherited.of(context);
-                        state.setCurrentUser(newUser);
-
-                        // Pop back to Login Screen so user can sign in with newly created credentials
-                        if (Navigator.canPop(context)) {
-                          Navigator.pop(context, {
-                            'registered': true,
-                            'phone': registeredPhone,
-                            'email': registeredEmail,
-                            'password': rawPassword,
-                            'role': _role,
-                          });
-                        } else {
-                          Navigator.pushReplacement(
-                            context,
-                            MaterialPageRoute(builder: (_) => const MainShell()),
-                          );
-                        }
-                      }
-                    : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.tradeTeal,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                child: const Text(
-                  'Create Trade Account & Proceed to Sign In',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                ),
-              ),
-            ],
           ),
         ),
       ),
     );
   }
 
-  Widget _buildRoleSelectorCard({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required UserRole role,
-    required bool isDark,
+  static const Map<UserRole, String> _roleLabels = {
+    UserRole.agent: 'Agent',
+    UserRole.importer: 'Importer',
+    UserRole.exporter: 'Exporter',
+    UserRole.admin: 'Admin',
+  };
+
+  Widget _field(
+    TextEditingController controller,
+    String label,
+    IconData icon,
+    String? Function(String?) validator, {
+    TextInputType? keyboardType,
+    bool obscure = false,
+    bool last = false,
   }) {
-    final isSelected = _role == role;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () => setState(() => _role = role),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? (isDark ? AppColors.tradeTeal.withValues(alpha: 0.2) : AppColors.tealTint)
-                : (isDark ? AppColors.cardDark : Colors.white),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isSelected ? AppColors.tradeTeal : (isDark ? const Color(0xFF2E3856) : const Color(0xFFE2E8F0)),
-              width: isSelected ? 1.8 : 1,
-            ),
-          ),
-          child: Column(
-            children: [
-              Icon(
-                icon,
-                color: isSelected ? AppColors.tradeTeal : (isDark ? const Color(0xFF94A3B8) : AppColors.textSecondaryLight),
-                size: 24,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: isSelected
-                      ? (isDark ? Colors.white : AppColors.deepNavy)
-                      : (isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 10,
-                  color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
-                ),
-              ),
-            ],
-          ),
+    return Padding(
+      padding: EdgeInsets.only(bottom: last ? 0 : 14),
+      child: TextFormField(
+        controller: controller,
+        keyboardType: keyboardType,
+        obscureText: obscure,
+        textInputAction: last ? TextInputAction.done : TextInputAction.next,
+        validator: validator,
+        decoration: InputDecoration(
+          labelText: label,
+          prefixIcon: Icon(icon, size: 20),
         ),
       ),
-    );
-  }
-
-  Widget _buildTextField({
-    required TextEditingController controller,
-    required String label,
-    required IconData icon,
-    required bool isDark,
-    bool obscureText = false,
-    TextInputType keyboardType = TextInputType.text,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: isDark ? AppColors.textPrimaryDark : AppColors.deepNavy,
-          ),
-        ),
-        const SizedBox(height: 6),
-        TextField(
-          controller: controller,
-          obscureText: obscureText,
-          keyboardType: keyboardType,
-          style: TextStyle(fontSize: 14, color: isDark ? Colors.white : AppColors.deepNavy),
-          decoration: InputDecoration(
-            prefixIcon: Icon(icon, size: 18, color: isDark ? const Color(0xFF94A3B8) : AppColors.textSecondaryLight),
-            filled: true,
-            fillColor: isDark ? const Color(0xFF131A2E) : const Color(0xFFF8FAFC),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: isDark ? const Color(0xFF2E3856) : const Color(0xFFCBD5E1)),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: isDark ? const Color(0xFF2E3856) : const Color(0xFFE2E8F0)),
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

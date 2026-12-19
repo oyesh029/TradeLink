@@ -1,161 +1,195 @@
 import 'package:flutter/material.dart';
+
+import '../widgets/glass/glass.dart';
 import 'app_colors.dart';
 
+/// Minimal glass theme. Scaffolds are transparent so the shared
+/// [GlassBackground] shows through; every surface (cards, inputs, sheets,
+/// dialogs) is a frosted translucent layer with a hairline white border.
 class AppTheme {
-  static ThemeData get lightTheme {
-    return ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.light,
-      primaryColor: AppColors.deepNavy,
-      scaffoldBackgroundColor: AppColors.canvasLight,
-      colorScheme: const ColorScheme.light(
-        primary: AppColors.deepNavy,
+  static ThemeData get lightTheme => _build(Brightness.light);
+  static ThemeData get darkTheme => _build(Brightness.dark);
+
+  static ThemeData _build(Brightness brightness) {
+    final isDark = brightness == Brightness.dark;
+    final text = isDark ? AppColors.textPrimaryDark : AppColors.deepNavy;
+    final muted = isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
+    final accent = isDark ? AppColors.tradeTeal : AppColors.deepNavy;
+    final fill = isDark ? AppColors.cardDark : AppColors.cardLight;
+    final stroke = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final sheet = isDark ? AppColors.sheetDark : AppColors.sheetLight;
+
+    final base = ThemeData(useMaterial3: true, brightness: brightness);
+
+    return base.copyWith(
+      primaryColor: accent,
+      scaffoldBackgroundColor: Colors.transparent,
+      canvasColor: sheet,
+      colorScheme: (isDark ? const ColorScheme.dark() : const ColorScheme.light()).copyWith(
+        primary: accent,
         secondary: AppColors.tradeTeal,
         tertiary: AppColors.gold,
-        surface: AppColors.cardLight,
+        surface: sheet,
         error: AppColors.alertRed,
         onPrimary: Colors.white,
         onSecondary: Colors.white,
-        onSurface: AppColors.textPrimaryLight,
+        onSurface: text,
+        surfaceTint: Colors.transparent,
       ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: AppColors.deepNavy,
-        foregroundColor: Colors.white,
+      textTheme: base.textTheme.apply(bodyColor: text, displayColor: text),
+      iconTheme: IconThemeData(color: text),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: GlassPageTransitionsBuilder(),
+          TargetPlatform.iOS: GlassPageTransitionsBuilder(),
+          TargetPlatform.windows: GlassPageTransitionsBuilder(),
+          TargetPlatform.macOS: GlassPageTransitionsBuilder(),
+          TargetPlatform.linux: GlassPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: GlassPageTransitionsBuilder(),
+        },
+      ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        foregroundColor: text,
         elevation: 0,
+        scrolledUnderElevation: 0,
         centerTitle: false,
+        iconTheme: IconThemeData(color: text),
         titleTextStyle: TextStyle(
-          fontSize: 18,
+          fontSize: 20,
           fontWeight: FontWeight.w700,
-          color: Colors.white,
-          letterSpacing: -0.2,
+          color: text,
+          letterSpacing: -0.4,
         ),
       ),
       cardTheme: CardThemeData(
-        color: AppColors.cardLight,
+        color: fill,
         elevation: 0,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: AppColors.borderLight, width: 1),
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: stroke),
         ),
         margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: Colors.white,
+        backgroundColor: sheet,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(26),
+          side: BorderSide(color: stroke),
         ),
       ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: Colors.white,
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: sheet,
+        surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        contentTextStyle: const TextStyle(fontSize: 14, color: Colors.white),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: fill,
+        isDense: false,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+        labelStyle: TextStyle(color: muted, fontSize: 14),
+        hintStyle: TextStyle(color: muted.withValues(alpha: 0.8), fontSize: 14),
+        prefixIconColor: muted,
+        suffixIconColor: muted,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: stroke),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: stroke),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: isDark ? AppColors.tradeTeal : AppColors.oceanBlue, width: 1.4),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: AppColors.alertRed),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: AppColors.alertRed, width: 1.4),
+        ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.tradeTeal,
+          backgroundColor: accent,
           foregroundColor: Colors.white,
           elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-          textStyle: const TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 15),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
       ),
-      chipTheme: ChipThemeData(
-        backgroundColor: Colors.white,
-        selectedColor: AppColors.deepNavy,
-        secondarySelectedColor: AppColors.tradeTeal,
-        labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: Color(0xFFE2E8F0)),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: accent,
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       ),
-      dividerTheme: const DividerThemeData(
-        color: Color(0xFFEDF2F7),
-        thickness: 1,
-        space: 1,
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: text,
+          side: BorderSide(color: stroke),
+          backgroundColor: fill,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        ),
       ),
-    );
-  }
-
-  static ThemeData get darkTheme {
-    return ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.dark,
-      primaryColor: AppColors.tradeTeal,
-      scaffoldBackgroundColor: AppColors.canvasDark,
-      colorScheme: const ColorScheme.dark(
-        primary: AppColors.tradeTeal,
-        secondary: AppColors.gold,
-        surface: AppColors.cardDark,
-        error: AppColors.alertRed,
-        onPrimary: Colors.white,
-        onSecondary: Colors.white,
-        onSurface: AppColors.textPrimaryDark,
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: isDark ? AppColors.tradeTeal : AppColors.oceanBlue,
+          textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        ),
       ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: AppColors.surfaceDark,
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: accent,
         foregroundColor: Colors.white,
         elevation: 0,
-        centerTitle: false,
-        titleTextStyle: TextStyle(
-          fontSize: 18,
-          fontWeight: FontWeight.w700,
-          color: Colors.white,
-        ),
-      ),
-      cardTheme: CardThemeData(
-        color: AppColors.cardDark,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: AppColors.borderDark, width: 1),
-        ),
-        margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
-      ),
-      dialogTheme: DialogThemeData(
-        backgroundColor: AppColors.cardDark,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
-      ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: AppColors.cardDark,
+        highlightElevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: AppColors.cardDark,
-        selectedColor: AppColors.tradeTeal,
-        secondarySelectedColor: AppColors.tradeTeal,
-        labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: Colors.white),
+        backgroundColor: fill,
+        selectedColor: accent,
+        secondarySelectedColor: accent,
+        labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: text),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: AppColors.borderDark),
+          side: BorderSide(color: stroke),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       ),
-      dividerTheme: const DividerThemeData(
-        color: AppColors.borderDark,
-        thickness: 1,
-        space: 1,
-      ),
-      elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.tradeTeal,
-          foregroundColor: Colors.white,
-          elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-          textStyle: const TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-          ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? Colors.white : null,
         ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? AppColors.tradeTeal : null,
+        ),
+      ),
+      sliderTheme: const SliderThemeData(
+        activeTrackColor: AppColors.tradeTeal,
+        thumbColor: AppColors.tradeTeal,
+      ),
+      listTileTheme: ListTileThemeData(iconColor: muted, textColor: text),
+      dividerTheme: DividerThemeData(color: stroke, thickness: 1, space: 1),
+      popupMenuTheme: PopupMenuThemeData(
+        color: sheet,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
     );
   }

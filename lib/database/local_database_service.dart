@@ -1,9 +1,10 @@
 import 'dart:async';
+import '../config/app_config.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:sqflite/sqflite.dart';
 import '../models/trade_models.dart';
 
 class LocalDatabaseService {
@@ -29,19 +30,15 @@ class LocalDatabaseService {
   Future<void> initialize() async {
     if (_isInitialized) return;
 
-    if (kIsWeb) {
+    if (kIsWeb || Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       _initFallbackStorage();
       _isUsingSqlite = false;
       _isInitialized = true;
-      debugPrint('LocalDatabaseService: Web platform detected — running high-speed reactive local engine.');
+      debugPrint('LocalDatabaseService: Desktop/Web platform detected — running high-speed reactive local engine.');
       return;
     }
 
     try {
-      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
-        sqfliteFfiInit();
-        databaseFactory = databaseFactoryFfi;
-      }
 
       final docsDir = await getApplicationDocumentsDirectory();
       final dbPath = p.join(docsDir.path, 'tradelink_local.db');
@@ -177,6 +174,7 @@ class LocalDatabaseService {
   }
 
   Future<void> _seedDefaultUsers(Database db) async {
+    if (!AppConfig.demoAccountsEnabled) return;
     final now = DateTime.now().toIso8601String();
     final batch = db.batch();
 
@@ -186,7 +184,7 @@ class LocalDatabaseService {
       {
         'user_id': 'usr-001',
         'email': 'awais@tradelink.pk',
-        'password': 'awais2284\$#@A',
+        'password': DemoAccounts.password,
         'full_name': 'Awais Ahmad',
         'company_name': 'Noor Trader',
         'phone': '03226808199',
@@ -205,7 +203,7 @@ class LocalDatabaseService {
       {
         'user_id': 'usr-002',
         'email': 'ahmed@alnoor.ae',
-        'password': 'awais2284\$#@A',
+        'password': DemoAccounts.password,
         'full_name': 'Ahmed Al Noor',
         'company_name': 'Al Noor Traders LLC',
         'phone': '03226808199',
@@ -224,7 +222,7 @@ class LocalDatabaseService {
       {
         'user_id': 'usr-003',
         'email': 'sales@shenzhentech.cn',
-        'password': 'awais2284\$#@A',
+        'password': DemoAccounts.password,
         'full_name': 'Li Wei',
         'company_name': 'Shenzhen Tech Ltd',
         'phone': '03226808199',
@@ -243,7 +241,7 @@ class LocalDatabaseService {
       {
         'user_id': 'usr-000',
         'email': 'admin@tradelink.pk',
-        'password': 'awais2284\$#@A',
+        'password': DemoAccounts.password,
         'full_name': 'Master Administrator',
         'company_name': 'TradeLink Global Authority',
         'phone': '03226808199',
@@ -268,6 +266,7 @@ class LocalDatabaseService {
 
   /// Sync seeded users into existing SQLite database if password or phone needs update
   Future<void> _syncSeededUsers(Database db) async {
+    if (!AppConfig.demoAccountsEnabled) return;
     final now = DateTime.now().toIso8601String();
     final batch = db.batch();
 
@@ -275,7 +274,7 @@ class LocalDatabaseService {
       {
         'user_id': 'usr-001',
         'email': 'awais@tradelink.pk',
-        'password': 'awais2284\$#@A',
+        'password': DemoAccounts.password,
         'full_name': 'Awais Ahmad',
         'company_name': 'Noor Trader',
         'phone': '03226808199',
@@ -285,7 +284,7 @@ class LocalDatabaseService {
       {
         'user_id': 'usr-002',
         'email': 'ahmed@alnoor.ae',
-        'password': 'awais2284\$#@A',
+        'password': DemoAccounts.password,
         'full_name': 'Ahmed Al Noor',
         'company_name': 'Al Noor Traders LLC',
         'phone': '03226808199',
@@ -295,7 +294,7 @@ class LocalDatabaseService {
       {
         'user_id': 'usr-003',
         'email': 'sales@shenzhentech.cn',
-        'password': 'awais2284\$#@A',
+        'password': DemoAccounts.password,
         'full_name': 'Li Wei',
         'company_name': 'Shenzhen Tech Ltd',
         'phone': '03226808199',
@@ -305,7 +304,7 @@ class LocalDatabaseService {
       {
         'user_id': 'usr-000',
         'email': 'admin@tradelink.pk',
-        'password': 'awais2284\$#@A',
+        'password': DemoAccounts.password,
         'full_name': 'Master Administrator',
         'company_name': 'TradeLink Global Authority',
         'phone': '03226808199',
@@ -465,7 +464,7 @@ class LocalDatabaseService {
     _fallbackUsers['awais@tradelink.pk'] = {
       'user_id': 'usr-001',
       'email': 'awais@tradelink.pk',
-      'password': 'awais2284\$#@A',
+      'password': DemoAccounts.password,
       'full_name': 'Awais Ahmad',
       'company_name': 'Noor Trader',
       'phone': '03226808199',
@@ -478,7 +477,7 @@ class LocalDatabaseService {
     _fallbackUsers['ahmed@alnoor.ae'] = {
       'user_id': 'usr-002',
       'email': 'ahmed@alnoor.ae',
-      'password': 'awais2284\$#@A',
+      'password': DemoAccounts.password,
       'full_name': 'Ahmed Al Noor',
       'company_name': 'Al Noor Traders LLC',
       'phone': '03226808199',
@@ -491,7 +490,7 @@ class LocalDatabaseService {
     _fallbackUsers['sales@shenzhentech.cn'] = {
       'user_id': 'usr-003',
       'email': 'sales@shenzhentech.cn',
-      'password': 'awais2284\$#@A',
+      'password': DemoAccounts.password,
       'full_name': 'Li Wei',
       'company_name': 'Shenzhen Tech Ltd',
       'phone': '03226808199',
@@ -504,7 +503,7 @@ class LocalDatabaseService {
     _fallbackUsers['admin@tradelink.pk'] = {
       'user_id': 'usr-000',
       'email': 'admin@tradelink.pk',
-      'password': 'awais2284\$#@A',
+      'password': DemoAccounts.password,
       'full_name': 'Master Administrator',
       'company_name': 'TradeLink Global Authority',
       'phone': '03226808199',

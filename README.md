@@ -1,17 +1,53 @@
-# tradelink
+# TradeLink
 
-A new Flutter project.
+Import / export commission agent platform built with Flutter. One app covers the
+whole deal cycle — clients and suppliers, RFQs, quotations, negotiation, orders,
+inspections, disputes, shipments, customs, documents, invoices, payments, letters of
+credit, FX rates, reports and tasks — for agents, importers and exporters.
 
-## Getting Started
+## Architecture
 
-This project is a starting point for a Flutter application.
+| Layer | Technology | Responsibility |
+|---|---|---|
+| UI | Flutter 3 (Material 3, glass design system in `lib/widgets/glass/`) | 31 module screens, 5-tab shell |
+| State | `TradeState` (`ChangeNotifier` + `InheritedNotifier`) | In-memory workspace, offline-first |
+| Identity | Firebase Authentication | E-mail / password, password reset, biometric unlock |
+| Live data | Cloud Firestore | Per-user workspace `users/{uid}/…`, real-time streams, offline cache |
+| Files & SQL | Supabase (Postgres + Storage) | Trade document files, audit trail, FX rates, HS tariff catalogue |
+| Local | SQLite (`sqflite`) | Theme, offline demo accounts, document cache |
 
-A few resources to get you started if this is your first Flutter project:
+Supabase trusts Firebase as a third-party auth provider, so one sign-in secures both
+backends. Every change in the app is written locally first, then to Firestore and to
+the Supabase audit trail (`lib/services/sync/`).
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```
+lib/
+  config/        build-time configuration (dart-define)
+  models/        domain models + Firestore codecs
+  services/      Firebase auth, Firestore sync, Supabase backend, coordinator
+  state/         TradeState
+  screens/       access, core, deal_cycle, logistics, finance, insights, shell
+  widgets/       glass design system, cloud widgets
+firestore.rules  owner-only security rules for every collection
+supabase/        SQL migration: tables, RLS policies, storage bucket, seed data
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Run
+
+```powershell
+flutter pub get
+flutter run                                   # development build, offline demo accounts on
+flutter run --dart-define-from-file=env/prod.json   # with Supabase enabled
+```
+
+## Test
+
+```powershell
+flutter analyze
+flutter test
+```
+
+## Release
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for Firebase / Supabase setup, signing and store upload,
+and [PRIVACY.md](PRIVACY.md) for the privacy policy.

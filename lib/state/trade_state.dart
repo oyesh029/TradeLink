@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../database/local_database_service.dart';
+import '../models/trade_codecs.dart';
 import '../models/trade_models.dart';
+import '../services/sync/trade_sync.dart';
 import '../theme/app_colors.dart';
 
 class TradeState extends ChangeNotifier {
@@ -482,7 +484,24 @@ class TradeState extends ChangeNotifier {
       status: currentQuotation.status,
     );
     notifyListeners();
+    _putQuotation();
   }
+
+  void addQuotationItem(QuotationItem item) {
+    currentQuotation.items.add(item);
+    notifyListeners();
+    _putQuotation();
+  }
+
+  void removeQuotationItem(int index) {
+    if (index < 0 || index >= currentQuotation.items.length) return;
+    currentQuotation.items.removeAt(index);
+    notifyListeners();
+    _putQuotation();
+  }
+
+  void _putQuotation() => _put(TradeCollections.quotations, currentQuotation.quotationId,
+      TradeCodecs.quotation(currentQuotation));
 
   // Negotiation Chat Messages
   List<ChatMessageModel> chatMessages = [
@@ -521,16 +540,25 @@ class TradeState extends ChangeNotifier {
     for (var msg in chatMessages) {
       if (msg.counterOffer?.offerId == offerId) {
         msg.counterOffer?.status = 'Accepted';
+        _put(TradeCollections.chatMessages, msg.messageId, TradeCodecs.chat(msg));
       }
     }
-    chatMessages.add(ChatMessageModel(
-      messageId: 'msg-${DateTime.now().millisecondsSinceEpoch}',
-      senderName: 'Awais Ahmad (Agent)',
+    sendChatMessage('Counter-offer accepted! Generating the confirmed purchase contract and escrow deposit link.');
+  }
+
+  void sendChatMessage(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    final msg = ChatMessageModel(
+      messageId: 'msg-${DateTime.now().microsecondsSinceEpoch}',
+      senderName: '${currentUser.fullName} (Agent)',
       isFromMe: true,
-      text: 'Counter-offer accepted! Generating confirmed Purchase Contract ORD-5531 and escrow deposit link.',
+      text: trimmed,
       timestamp: DateTime.now(),
-    ));
+    );
+    chatMessages.add(msg);
     notifyListeners();
+    _put(TradeCollections.chatMessages, msg.messageId, TradeCodecs.chat(msg), created: true);
   }
 
   // Orders
@@ -603,6 +631,7 @@ class TradeState extends ChangeNotifier {
             ord.progressPct = ((ord.milestones.where((x) => x.isCompleted).length / ord.milestones.length) * 100).toInt();
             if (ord.progressPct == 100) ord.status = 'Delivered';
             notifyListeners();
+            _put(TradeCollections.orders, ord.orderId, TradeCodecs.order(ord));
             return;
           }
         }
@@ -699,6 +728,7 @@ class TradeState extends ChangeNotifier {
     documents.insert(0, doc);
     notifyListeners();
     LocalDatabaseService.instance.saveDocument(doc);
+    _put(TradeCollections.documents, doc.docId, TradeCodecs.document(doc), created: true);
   }
 
   void updateDocument(
@@ -722,10 +752,12 @@ class TradeState extends ChangeNotifier {
         status: status,
         uploadDate: old.uploadDate,
         orderNumber: orderNumber ?? old.orderNumber,
+        storagePath: old.storagePath,
       );
       documents[index] = updated;
       notifyListeners();
       LocalDatabaseService.instance.saveDocument(updated);
+      _put(TradeCollections.documents, docId, TradeCodecs.document(updated));
     }
   }
 
@@ -733,6 +765,7 @@ class TradeState extends ChangeNotifier {
     documents.removeWhere((d) => d.docId == docId);
     notifyListeners();
     LocalDatabaseService.instance.deleteDocument(docId);
+    _del(TradeCollections.documents, docId);
   }
 
   // Customs & HS Codes
@@ -745,6 +778,31 @@ class TradeState extends ChangeNotifier {
     withholdingTaxPct: 5.5,
   );
 
+  /// Built-in HS tariff catalogue used offline (Supabase `hs_codes` online).
+  final List<HsCodeModel> hsCatalog = [
+    HsCodeModel(hsCode: '9405.42', description: 'LED lamps and lighting fittings', customsDutyPct: 11.0, salesTaxPct: 18.0, additionalDutyPct: 2.0, withholdingTaxPct: 5.5),
+    HsCodeModel(hsCode: '1006.30', description: 'Semi-milled or wholly milled rice', customsDutyPct: 0.0, salesTaxPct: 0.0, additionalDutyPct: 0.0, withholdingTaxPct: 1.0),
+    HsCodeModel(hsCode: '5208.12', description: 'Woven cotton fabrics, plain weave, unbleached', customsDutyPct: 11.0, salesTaxPct: 18.0, additionalDutyPct: 2.0, withholdingTaxPct: 5.5),
+    HsCodeModel(hsCode: '6109.10', description: 'T-shirts and vests of cotton, knitted', customsDutyPct: 20.0, salesTaxPct: 18.0, additionalDutyPct: 4.0, withholdingTaxPct: 5.5),
+    HsCodeModel(hsCode: '7208.51', description: 'Flat-rolled iron or steel, hot-rolled, > 10 mm', customsDutyPct: 16.0, salesTaxPct: 18.0, additionalDutyPct: 2.0, withholdingTaxPct: 5.5),
+    HsCodeModel(hsCode: '8517.13', description: 'Smartphones', customsDutyPct: 11.0, salesTaxPct: 18.0, additionalDutyPct: 2.0, withholdingTaxPct: 6.0),
+    HsCodeModel(hsCode: '8471.30', description: 'Portable computers (laptops)', customsDutyPct: 0.0, salesTaxPct: 18.0, additionalDutyPct: 0.0, withholdingTaxPct: 5.5),
+    HsCodeModel(hsCode: '3004.90', description: 'Medicaments, packaged for retail sale', customsDutyPct: 3.0, salesTaxPct: 1.0, additionalDutyPct: 0.0, withholdingTaxPct: 1.0),
+  ];
+
+  List<HsCodeModel> searchLocalHsCodes(String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return hsCatalog;
+    return hsCatalog
+        .where((h) => h.hsCode.startsWith(q) || h.description.toLowerCase().contains(q))
+        .toList();
+  }
+
+  void selectHsCode(HsCodeModel code) {
+    verifiedHsCode = code;
+    notifyListeners();
+  }
+
   List<ComplianceCheckItem> customsChecklist = [
     ComplianceCheckItem(title: 'Import license / IEC valid', isChecked: true),
     ComplianceCheckItem(title: 'Certificate of origin attached', isChecked: true),
@@ -756,6 +814,7 @@ class TradeState extends ChangeNotifier {
   void toggleComplianceItem(int index) {
     customsChecklist[index].isChecked = !customsChecklist[index].isChecked;
     notifyListeners();
+    _saveWorkspace();
   }
 
   // Commission Calculator State
@@ -773,6 +832,7 @@ class TradeState extends ChangeNotifier {
     if (rate != null) calcCommissionRate = rate;
     if (model != null) calcModel = model;
     notifyListeners();
+    _saveWorkspace();
   }
 
   // Earnings Ledger
@@ -881,6 +941,18 @@ class TradeState extends ChangeNotifier {
   void addInvoice(InvoiceModel inv) {
     invoices.insert(0, inv);
     notifyListeners();
+    _put(TradeCollections.invoices, inv.invoiceId, TradeCodecs.invoice(inv), created: true);
+  }
+
+  void markInvoicePaid(String invoiceId) {
+    for (final inv in invoices) {
+      if (inv.invoiceId == invoiceId) {
+        inv.status = 'Paid';
+        notifyListeners();
+        _put(TradeCollections.invoices, inv.invoiceId, TradeCodecs.invoice(inv));
+        return;
+      }
+    }
   }
 
   // Payments & Escrow State
@@ -889,9 +961,22 @@ class TradeState extends ChangeNotifier {
   double escrowHeldPct = 50.0;
   String selectedPaymentMethod = 'Escrow Payment'; // 'Letter of Credit', 'Telegraphic Transfer', 'Escrow Payment'
 
+  void setPaymentMethod(String method) {
+    selectedPaymentMethod = method;
+    notifyListeners();
+    _saveWorkspace();
+  }
+
   void releaseEscrowMilestone() {
     escrowReleasedPct = 100.0;
     escrowHeldPct = 0.0;
+    notifyListeners();
+    _saveWorkspace();
+  }
+
+  /// Replaces bundled FX rates with live rates from Supabase.
+  void setCurrencyRates(List<CurrencyRateModel> rates) {
+    currencyRates = rates;
     notifyListeners();
   }
 
@@ -965,9 +1050,23 @@ class TradeState extends ChangeNotifier {
 
   void markAllNotificationsRead() {
     for (var n in notifications) {
-      n.isRead = true;
+      if (!n.isRead) {
+        n.isRead = true;
+        _put(TradeCollections.notifications, n.notificationId, TradeCodecs.notification(n));
+      }
     }
     notifyListeners();
+  }
+
+  void markNotificationRead(String notificationId) {
+    for (final n in notifications) {
+      if (n.notificationId == notificationId && !n.isRead) {
+        n.isRead = true;
+        notifyListeners();
+        _put(TradeCollections.notifications, n.notificationId, TradeCodecs.notification(n));
+        return;
+      }
+    }
   }
 
   // Calendar & Tasks
@@ -1171,6 +1270,7 @@ class TradeState extends ChangeNotifier {
   void fileDispute(TradeDisputeModel dispute) {
     disputes.insert(0, dispute);
     notifyListeners();
+    _put(TradeCollections.disputes, dispute.disputeId, TradeCodecs.dispute(dispute), created: true);
   }
 
   void resolveDispute(String disputeId, String resolutionStatus) {
@@ -1178,6 +1278,7 @@ class TradeState extends ChangeNotifier {
       if (d.disputeId == disputeId) {
         d.status = resolutionStatus;
         notifyListeners();
+        _put(TradeCollections.disputes, d.disputeId, TradeCodecs.dispute(d));
         return;
       }
     }
@@ -1186,6 +1287,7 @@ class TradeState extends ChangeNotifier {
   void addSanctionsRecord(SanctionsScreeningRecord record) {
     sanctionsRecords.insert(0, record);
     notifyListeners();
+    _put(TradeCollections.sanctions, record.recordId, TradeCodecs.sanctions(record), created: true);
   }
 
   // Letters of Credit (LC) Portfolio
@@ -1329,6 +1431,7 @@ class TradeState extends ChangeNotifier {
   void addLetterOfCredit(LetterOfCreditModel lc) {
     lettersOfCredit.insert(0, lc);
     notifyListeners();
+    _put(TradeCollections.lettersOfCredit, lc.lcId, TradeCodecs.letterOfCredit(lc), created: true);
   }
 
   void updateLcStatus(String lcId, String status) {
@@ -1336,6 +1439,7 @@ class TradeState extends ChangeNotifier {
       if (lc.lcId == lcId) {
         lc.status = status;
         notifyListeners();
+        _put(TradeCollections.lettersOfCredit, lc.lcId, TradeCodecs.letterOfCredit(lc));
         return;
       }
     }
@@ -1344,6 +1448,215 @@ class TradeState extends ChangeNotifier {
   void addQualityInspection(QualityInspectionModel psi) {
     qualityInspections.insert(0, psi);
     notifyListeners();
+    _put(TradeCollections.inspections, psi.inspectionId, TradeCodecs.inspection(psi), created: true);
+  }
+
+  // ===========================================================================
+  // Live cloud workspace (Firebase Firestore + Supabase audit trail)
+  // ===========================================================================
+
+  TradeSyncSink? _sync;
+
+  /// Firebase UID whose cloud workspace is attached, or null in offline mode.
+  String? cloudUserId;
+
+  /// True once the first cloud snapshot has arrived after [attachSync].
+  bool cloudReady = false;
+
+  bool get isCloudWorkspace => _sync != null;
+
+  bool get hasWorkspaceData =>
+      orders.isNotEmpty ||
+      rfqs.isNotEmpty ||
+      invoices.isNotEmpty ||
+      documents.isNotEmpty ||
+      ledgerEntries.isNotEmpty;
+
+  /// Routes every subsequent change to [sink] (e.g. Firestore for [uid]).
+  void attachSync(TradeSyncSink sink, {required String uid}) {
+    _sync = sink;
+    cloudUserId = uid;
+    cloudReady = false;
+    notifyListeners();
+  }
+
+  /// Stops cloud syncing; by default restores the offline demo workspace.
+  void detachSync({bool restoreDemo = true}) {
+    _sync = null;
+    cloudUserId = null;
+    cloudReady = false;
+    if (restoreDemo) loadWorkspaceFrom(TradeState());
+    notifyListeners();
+  }
+
+  void _put(String collection, String id, Json data, {bool created = false}) {
+    final sink = _sync;
+    if (sink == null) return;
+    sink
+        .upsert(collection, id, data, sortKey: created ? DateTime.now().millisecondsSinceEpoch : null)
+        .catchError((Object e) => debugPrint('TradeLink sync failed for $collection/$id: $e'));
+  }
+
+  void _del(String collection, String id) {
+    _sync?.remove(collection, id).catchError((Object e) => debugPrint('TradeLink delete failed: $e'));
+  }
+
+  void _saveWorkspace() {
+    _sync?.saveWorkspace(workspaceJson()).catchError((Object e) => debugPrint('TradeLink workspace sync failed: $e'));
+  }
+
+  Json workspaceJson() => {
+        'escrowBalance': escrowBalance,
+        'escrowReleasedPct': escrowReleasedPct,
+        'escrowHeldPct': escrowHeldPct,
+        'selectedPaymentMethod': selectedPaymentMethod,
+        'calcDealValue': calcDealValue,
+        'calcCommissionRate': calcCommissionRate,
+        'calcModel': calcModel,
+        'customsChecklist': [
+          for (final c in customsChecklist) {'title': c.title, 'isChecked': c.isChecked},
+        ],
+      };
+
+  /// Applies the workspace settings document received from the cloud.
+  void applyWorkspace(Json j) {
+    double num0(String k, double d) => j[k] is num ? (j[k] as num).toDouble() : d;
+    escrowBalance = num0('escrowBalance', escrowBalance);
+    escrowReleasedPct = num0('escrowReleasedPct', escrowReleasedPct);
+    escrowHeldPct = num0('escrowHeldPct', escrowHeldPct);
+    calcDealValue = num0('calcDealValue', calcDealValue);
+    calcCommissionRate = num0('calcCommissionRate', calcCommissionRate);
+    if (j['selectedPaymentMethod'] is String) selectedPaymentMethod = j['selectedPaymentMethod'] as String;
+    if (j['calcModel'] is String) calcModel = j['calcModel'] as String;
+    if (j['customsChecklist'] is List) {
+      customsChecklist = [
+        for (final c in (j['customsChecklist'] as List).whereType<Map>())
+          ComplianceCheckItem(title: '${c['title'] ?? ''}', isChecked: c['isChecked'] == true),
+      ];
+    }
+    notifyListeners();
+  }
+
+  /// Replaces one collection with the documents received from the cloud.
+  /// [docs] maps document id → data; order is decided by `sortKey`.
+  void applyRemote(String collection, Map<String, Json> docs) {
+    final entries = docs.entries.toList()
+      ..sort((a, b) => _sortKeyOf(b.value).compareTo(_sortKeyOf(a.value)));
+    List<T> decode<T>(T Function(String, Json) f) => [for (final e in entries) f(e.key, e.value)];
+
+    switch (collection) {
+      case TradeCollections.rfqs:
+        rfqs = decode(TradeCodecs.rfqFrom);
+      case TradeCollections.quotations:
+        final list = decode(TradeCodecs.quotationFrom);
+        currentQuotation = list.isNotEmpty ? list.first : _blankQuotation();
+      case TradeCollections.chatMessages:
+        chatMessages = decode(TradeCodecs.chatFrom)..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      case TradeCollections.orders:
+        orders = decode(TradeCodecs.orderFrom);
+      case TradeCollections.shipments:
+        final list = decode(TradeCodecs.shipmentFrom);
+        hasShipment = list.isNotEmpty;
+        if (list.isNotEmpty) activeShipment = list.first;
+      case TradeCollections.documents:
+        documents = decode(TradeCodecs.documentFrom);
+      case TradeCollections.ledger:
+        ledgerEntries = decode(TradeCodecs.ledgerFrom);
+        _recomputeEarnings();
+      case TradeCollections.invoices:
+        invoices = decode(TradeCodecs.invoiceFrom);
+      case TradeCollections.notifications:
+        notifications = decode(TradeCodecs.notificationFrom);
+      case TradeCollections.disputes:
+        disputes = decode(TradeCodecs.disputeFrom);
+      case TradeCollections.sanctions:
+        sanctionsRecords = decode(TradeCodecs.sanctionsFrom);
+      case TradeCollections.lettersOfCredit:
+        lettersOfCredit = decode(TradeCodecs.letterOfCreditFrom);
+      case TradeCollections.inspections:
+        qualityInspections = decode(TradeCodecs.inspectionFrom);
+    }
+    cloudReady = true;
+    notifyListeners();
+  }
+
+  static int _sortKeyOf(Json j) => j['sortKey'] is num ? (j['sortKey'] as num).toInt() : 0;
+
+  /// Whether [activeShipment] holds real data (false for an empty cloud workspace).
+  bool hasShipment = true;
+
+  QuotationModel _blankQuotation() => QuotationModel(
+        quotationId: 'qt-${DateTime.now().millisecondsSinceEpoch}',
+        quotationNumber: 'QT-${DateTime.now().millisecondsSinceEpoch % 100000}',
+        clientName: 'New client',
+        rfqNumber: '-',
+        incoterm: 'FOB',
+        validityDays: 15,
+        items: [],
+        freightInsurance: 0,
+        commissionRatePct: 3.0,
+        status: 'Draft',
+      );
+
+  void _recomputeEarnings() {
+    totalReceived = ledgerEntries.where((e) => e.status == 'Paid').fold(0.0, (a, e) => a + e.commissionAmount);
+    totalPending = ledgerEntries.where((e) => e.status != 'Paid').fold(0.0, (a, e) => a + e.commissionAmount);
+    totalMonthlyEarnings = totalReceived + totalPending;
+    if (ledgerEntries.isEmpty) monthlyGrowthPct = 0;
+  }
+
+  /// Encodes every synced collection of this state, newest first, for seeding.
+  Map<String, Map<String, Json>> exportWorkspace() {
+    Map<String, Json> enc<T>(List<T> items, String Function(T) id, Json Function(T) f) {
+      final base = DateTime.now().millisecondsSinceEpoch;
+      return {
+        for (var i = 0; i < items.length; i++) id(items[i]): {...f(items[i]), 'sortKey': base - i},
+      };
+    }
+
+    return {
+      TradeCollections.rfqs: enc(rfqs, (m) => m.rfqId, TradeCodecs.rfq),
+      TradeCollections.quotations:
+          enc([currentQuotation], (m) => m.quotationId, TradeCodecs.quotation),
+      TradeCollections.chatMessages: enc(chatMessages, (m) => m.messageId, TradeCodecs.chat),
+      TradeCollections.orders: enc(orders, (m) => m.orderId, TradeCodecs.order),
+      TradeCollections.shipments:
+          hasShipment ? enc([activeShipment], (m) => m.shipmentId, TradeCodecs.shipment) : {},
+      TradeCollections.documents: enc(documents, (m) => m.docId, TradeCodecs.document),
+      TradeCollections.ledger: enc(ledgerEntries, (m) => m.entryId, TradeCodecs.ledger),
+      TradeCollections.invoices: enc(invoices, (m) => m.invoiceId, TradeCodecs.invoice),
+      TradeCollections.notifications:
+          enc(notifications, (m) => m.notificationId, TradeCodecs.notification),
+      TradeCollections.disputes: enc(disputes, (m) => m.disputeId, TradeCodecs.dispute),
+      TradeCollections.sanctions: enc(sanctionsRecords, (m) => m.recordId, TradeCodecs.sanctions),
+      TradeCollections.lettersOfCredit:
+          enc(lettersOfCredit, (m) => m.lcId, TradeCodecs.letterOfCredit),
+      TradeCollections.inspections:
+          enc(qualityInspections, (m) => m.inspectionId, TradeCodecs.inspection),
+    };
+  }
+
+  /// Copies every workspace collection from [other] (used to restore demo data).
+  void loadWorkspaceFrom(TradeState other) {
+    rfqs = other.rfqs;
+    currentQuotation = other.currentQuotation;
+    chatMessages = other.chatMessages;
+    orders = other.orders;
+    activeShipment = other.activeShipment;
+    hasShipment = other.hasShipment;
+    documents = other.documents;
+    ledgerEntries = other.ledgerEntries;
+    invoices = other.invoices;
+    notifications = other.notifications;
+    disputes = other.disputes;
+    sanctionsRecords = other.sanctionsRecords;
+    lettersOfCredit = other.lettersOfCredit;
+    qualityInspections = other.qualityInspections;
+    totalMonthlyEarnings = other.totalMonthlyEarnings;
+    totalReceived = other.totalReceived;
+    totalPending = other.totalPending;
+    monthlyGrowthPct = other.monthlyGrowthPct;
+    applyWorkspace(other.workspaceJson());
   }
 }
 

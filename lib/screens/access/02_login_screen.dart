@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
+import '../../config/app_config.dart';
 import '../../database/local_database_service.dart';
 import '../../services/biometric_auth_service.dart';
+import '../../services/firebase_auth_service.dart';
+import '../../utils/client_validators.dart';
 import '../../models/trade_models.dart';
 import '../../state/trade_state.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/glass/glass.dart';
 import '../../widgets/theme_toggle_button.dart';
 import '../../widgets/tradelink_brand_logo.dart';
+import '../insights/privacy_policy_screen.dart';
 import '../shell/main_shell.dart';
 import '02_account_type_screen.dart';
 import '03_registration_screen.dart';
@@ -26,7 +31,6 @@ class _LoginScreenState extends State<LoginScreen> {
   late UserRole _activeRole;
   late TextEditingController _emailController;
   late TextEditingController _passwordController;
-  bool _rememberMe = true;
   bool _obscurePassword = true;
   bool _isLoading = false;
   String? _errorMessage;
@@ -35,8 +39,10 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     _activeRole = widget.selectedRole;
-    _emailController = TextEditingController(text: '03226808199');
-    _passwordController = TextEditingController(text: 'awais2284\$#@A');
+    // Offline demo builds pre-fill the classroom account; production never does.
+    final prefill = AppConfig.demoAccountsEnabled && !FirebaseAuthService.instance.isFirebaseReady;
+    _emailController = TextEditingController(text: prefill ? DemoAccounts.phone : '');
+    _passwordController = TextEditingController(text: prefill ? DemoAccounts.password : '');
   }
 
   @override
@@ -44,15 +50,6 @@ class _LoginScreenState extends State<LoginScreen> {
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
-  }
-
-  void _fillRoleCredentials(UserRole role) {
-    setState(() {
-      _activeRole = role;
-      _emailController.text = '03226808199';
-      _passwordController.text = 'awais2284\$#@A';
-      _errorMessage = null;
-    });
   }
 
   Future<void> _navigateToRegistration() async {
@@ -65,8 +62,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (result != null && result['registered'] == true) {
       setState(() {
-        _emailController.text = result['phone'] as String? ?? result['email'] as String? ?? '03226808199';
-        _passwordController.text = result['password'] as String? ?? 'awais2284\$#@A';
+        _emailController.text =
+            result['email'] as String? ?? result['phone'] as String? ?? '';
+        _passwordController.text = result['password'] as String? ?? '';
         final returnedRole = result['role'] as UserRole?;
         if (returnedRole != null) {
           _activeRole = returnedRole;
@@ -82,7 +80,7 @@ class _LoginScreenState extends State<LoginScreen> {
               SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Account registered in database! You can now sign in with your credentials.',
+                  'Account registered in Firebase Auth! You can now sign in.',
                   style: TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
@@ -96,18 +94,101 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _performLogin() async {
+    final identifier = _emailController.text.trim();
+    final password = _passwordController.text.trim();
+
+    if (FirebaseAuthService.instance.isFirebaseReady) {
+      final emailError = ClientValidators.validateEmail(identifier);
+      if (emailError != null) {
+        setState(() => _errorMessage = emailError);
+        return;
+      }
+      final passError = ClientValidators.validatePassword(password);
+      if (passError != null) {
+        setState(() => _errorMessage = passError);
+        return;
+      }
+    }
+
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
-    final email = _emailController.text.trim();
-    final password = _passwordController.text.trim();
-
-    // Authenticate with the local database
     final state = TradeStateInherited.of(context);
+
+    // Primary path: Real Firebase Authentication (Lab 3 & Lab 4)
+    if (FirebaseAuthService.instance.isFirebaseReady) {
+      try {
+        final fbUser = await FirebaseAuthService.instance
+            .signInWithEmailAndPassword(email: identifier, password: password);
+        final profile = await FirebaseAuthService.instance.fetchUserProfile(
+          fbUser,
+          fallbackRole: _activeRole,
+        );
+        if (!mounted) return;
+        if (profile != null) {
+          state.setCurrentUser(profile);
+        }
+        await LocalDatabaseService.instance.saveLastSelectedRole(_activeRole);
+
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Row(
+              children: [
+                const Icon(Icons.verified_user, color: Colors.white, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Signed in via Firebase Auth as ${profile?.fullName ?? fbUser.email}',
+                  ),
+                ),
+              ],
+            ),
+            backgroundColor: AppColors.successGreen,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const MainShell()),
+        );
+      } on AuthServiceException catch (e) {
+        if (!mounted) return;
+        setState(() => _errorMessage = e.message);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Row(
+              children: [
+                const Icon(Icons.warning_amber_rounded, color: Colors.white, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(e.message, style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+            backgroundColor: AppColors.alertRed,
+            duration: const Duration(seconds: 5),
+            action: SnackBarAction(
+              label: 'Register Now',
+              textColor: Colors.white,
+              onPressed: () => _navigateToRegistration(),
+            ),
+          ),
+        );
+      } finally {
+        if (mounted) {
+          setState(() => _isLoading = false);
+        }
+      }
+      return;
+    }
+
+    // Fallback for offline/widget test environments without Firebase initialized
     final authenticatedUser = await LocalDatabaseService.instance.authenticateUser(
-      email: email,
+      email: identifier,
       password: password,
       expectedRole: _activeRole,
     );
@@ -140,9 +221,8 @@ class _LoginScreenState extends State<LoginScreen> {
         MaterialPageRoute(builder: (_) => const MainShell()),
       );
     } else {
-      // User doesn't exist with these credentials in the database!
       setState(() {
-        _errorMessage = 'No user exists with credentials "$email". Please register as a new user.';
+        _errorMessage = 'No user exists with credentials "$identifier". Please register as a new user.';
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -193,7 +273,7 @@ class _LoginScreenState extends State<LoginScreen> {
       showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
-          backgroundColor: isDark ? AppColors.cardDark : Colors.white,
+          backgroundColor: isDark ? AppColors.sheetDark : AppColors.sheetLight,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Row(
             children: [
@@ -323,6 +403,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _showForgotPasswordDialog() {
+    final resetCtrl = TextEditingController(text: _emailController.text.trim());
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -332,14 +413,15 @@ class _LoginScreenState extends State<LoginScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Enter your registered business email. A secure recovery token will be verified against the local database.',
+              'Enter your registered email address. Firebase Auth will send a password reset link to your inbox.',
               style: TextStyle(fontSize: 13, color: AppColors.textSecondaryLight),
             ),
             const SizedBox(height: 16),
             TextField(
-              controller: _emailController,
+              controller: resetCtrl,
+              keyboardType: TextInputType.emailAddress,
               decoration: const InputDecoration(
-                labelText: 'Business Email',
+                labelText: 'Registered Email',
                 prefixIcon: Icon(Icons.email_outlined),
                 border: OutlineInputBorder(),
               ),
@@ -352,14 +434,33 @@ class _LoginScreenState extends State<LoginScreen> {
             child: const Text('Cancel'),
           ),
           ElevatedButton(
-            onPressed: () {
+            onPressed: () async {
+              final targetEmail = resetCtrl.text.trim();
+              final err = ClientValidators.validateEmail(targetEmail);
+              if (err != null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(err), backgroundColor: AppColors.alertRed),
+                );
+                return;
+              }
               Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Recovery token verified via Local Database! Check your inbox.'),
-                  backgroundColor: AppColors.successGreen,
-                ),
-              );
+              try {
+                if (FirebaseAuthService.instance.isFirebaseReady) {
+                  await FirebaseAuthService.instance.sendPasswordResetEmail(targetEmail);
+                }
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Password reset link sent to $targetEmail.'),
+                    backgroundColor: AppColors.successGreen,
+                  ),
+                );
+              } on AuthServiceException catch (e) {
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(e.message), backgroundColor: AppColors.alertRed),
+                );
+              }
             },
             child: const Text('Send Reset Link'),
           ),
@@ -368,613 +469,166 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+
   @override
   Widget build(BuildContext context) {
-    TradeState? tradeState;
-    try {
-      tradeState = TradeStateInherited.of(context);
-    } catch (_) {
-      tradeState = null;
-    }
-    final isDark = tradeState?.isDarkMode ?? (Theme.of(context).brightness == Brightness.dark);
+    final backendLabel = FirebaseAuthService.instance.isFirebaseReady
+        ? 'Secured by Firebase Auth & Cloud Firestore'
+        : 'Local Database: ${LocalDatabaseService.instance.databaseEngine}';
 
     return Scaffold(
-      backgroundColor: isDark ? AppColors.canvasDark : AppColors.canvasLight,
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Stack(
           children: [
-            // Top Right Corner Theme Toggle Button
-            const Positioned(
-              top: 14,
-              right: 18,
-              child: ThemeToggleButton(),
-            ),
-
-            // Top Left Back to Account Selection
             Positioned(
-              top: 14,
-              left: 18,
-              child: Tooltip(
-                message: 'Back to Account Type Selection',
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () {
-                      if (Navigator.canPop(context)) {
-                        Navigator.pop(context);
-                      } else {
-                        Navigator.pushReplacement(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => AccountTypeScreen(initialRole: _activeRole),
-                          ),
-                        );
-                      }
-                    },
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: isDark ? AppColors.cardDark : Colors.white,
-                        border: Border.all(
-                          color: isDark ? const Color(0xFF2E3856) : const Color(0xFFE2E8F0),
-                        ),
-                      ),
-                      child: Icon(
-                        Icons.arrow_back_rounded,
-                        size: 20,
-                        color: isDark ? AppColors.textPrimaryDark : AppColors.deepNavy,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              top: 12,
+              left: 16,
+              child: GlassBackButton(onPressed: _backToRoleSelection),
             ),
-
-            // Content
+            const Positioned(top: 12, right: 16, child: ThemeToggleButton()),
             Center(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+                padding: const EdgeInsets.fromLTRB(24, 72, 24, 24),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 520),
+                  constraints: const BoxConstraints(maxWidth: 440),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const SizedBox(height: 38),
-
-                      // Brand Icon
-                      const Center(
-                        child: TradeLinkLogo(size: 64),
-                      ),
-                      const SizedBox(height: 14),
-
-                      // Step 2 Pill
-                      Center(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? AppColors.tradeTeal.withValues(alpha: 0.15)
-                                : AppColors.tealTint,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: AppColors.tradeTeal.withValues(alpha: 0.3),
-                            ),
-                          ),
-                          child: const Text(
-                            'STEP 2 OF 2 • SIGN IN CREDENTIALS',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.tradeTeal,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
+                      const Center(child: TradeLinkLogo(size: 48)),
+                      const SizedBox(height: 26),
+                      Text(
+                        'STEP 2 OF 2 • SIGN IN CREDENTIALS',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.2,
+                          color: Glass.muted(context),
                         ),
                       ),
-                      const SizedBox(height: 10),
-
-                      // Header Title
+                      const SizedBox(height: 8),
                       Text(
                         'Welcome Back',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w800,
-                          color: isDark ? AppColors.textPrimaryDark : AppColors.deepNavy,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Enter your credentials to access your TradeLink workspace.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-
-                      // Active Selected Role Banner
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        decoration: BoxDecoration(
-                          color: isDark ? AppColors.cardDark : Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: AppColors.tradeTeal.withValues(alpha: 0.5),
-                            width: 1.5,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppColors.tradeTeal.withValues(alpha: 0.08),
-                              blurRadius: 10,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                color: AppColors.tradeTeal.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(
-                                _getRoleIcon(_activeRole),
-                                color: AppColors.tradeTeal,
-                                size: 22,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Text(
-                                        _getRoleTitle(_activeRole),
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w700,
-                                          color: isDark ? AppColors.textPrimaryDark : AppColors.deepNavy,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: AppColors.tealTint,
-                                          borderRadius: BorderRadius.circular(4),
-                                        ),
-                                        child: const Text(
-                                          'Selected',
-                                          style: TextStyle(
-                                            fontSize: 9,
-                                            fontWeight: FontWeight.w700,
-                                            color: AppColors.tradeTeal,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    _getRoleDescription(_activeRole),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () {
-                                if (Navigator.canPop(context)) {
-                                  Navigator.pop(context);
-                                } else {
-                                  Navigator.pushReplacement(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => AccountTypeScreen(initialRole: _activeRole),
-                                    ),
-                                  );
-                                }
-                              },
-                              style: TextButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                minimumSize: Size.zero,
-                              ),
-                              child: const Text(
-                                'Change',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.tradeTeal,
-                                ),
-                              ),
-                            ),
-                          ],
+                          fontSize: 28,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.7,
+                          color: Glass.text(context),
                         ),
                       ),
                       const SizedBox(height: 12),
-
-                      // Quick Demo Account Pre-fill Chips
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          _buildQuickFillChip(
-                            label: 'Agent (03226808199)',
-                            role: UserRole.agent,
-                            isDark: isDark,
-                          ),
-                          _buildQuickFillChip(
-                            label: 'Importer (03226808199)',
-                            role: UserRole.importer,
-                            isDark: isDark,
-                          ),
-                          _buildQuickFillChip(
-                            label: 'Exporter (03226808199)',
-                            role: UserRole.exporter,
-                            isDark: isDark,
-                          ),
-                          _buildQuickFillChip(
-                            label: 'Admin (03226808199)',
-                            role: UserRole.admin,
-                            isDark: isDark,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-
-                      // Login Card Form
-                      Container(
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: isDark ? AppColors.cardDark : Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: isDark ? const Color(0xFF2E3856) : const Color(0xFFE2E8F0),
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.03),
-                              blurRadius: 12,
-                              offset: const Offset(0, 4),
+                      Center(
+                        child: GestureDetector(
+                          onTap: _backToRoleSelection,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: Glass.fill(context),
+                              borderRadius: BorderRadius.circular(30),
+                              border: Border.all(color: Glass.stroke(context)),
                             ),
-                          ],
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(_getRoleIcon(_activeRole), size: 15, color: Glass.accent(context)),
+                                const SizedBox(width: 8),
+                                Text(
+                                  _getRoleTitle(_activeRole),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: Glass.text(context),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
+                      ),
+                      const SizedBox(height: 28),
+                      GlassCard(
+                        padding: const EdgeInsets.all(20),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            // Local Database Connection Badge
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: isDark
-                                    ? const Color(0xFF1E293B)
-                                    : const Color(0xFFF1F5F9),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(
-                                    Icons.storage_rounded,
-                                    size: 14,
-                                    color: AppColors.tradeTeal,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      'Local Database: ${LocalDatabaseService.instance.databaseEngine}',
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
-                                      ),
-                                    ),
-                                  ),
-                                  Container(
-                                    width: 6,
-                                    height: 6,
-                                    decoration: const BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: AppColors.successGreen,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-
-                            // Error banner if any
-                            if (_errorMessage != null) ...[
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: AppColors.redTint,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: AppColors.alertRed.withValues(alpha: 0.3)),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.error_outline, size: 18, color: AppColors.alertRed),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        _errorMessage!,
-                                        style: const TextStyle(fontSize: 12, color: AppColors.alertRed),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-                            ],
-
-                            // Username / Phone / Email Field
-                            Text(
-                              'Username / Mobile Number / Email',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: isDark ? AppColors.textPrimaryDark : AppColors.deepNavy,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
                             TextField(
                               controller: _emailController,
-                              keyboardType: TextInputType.text,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
-                              ),
+                              keyboardType: TextInputType.emailAddress,
+                              textInputAction: TextInputAction.next,
                               decoration: InputDecoration(
-                                prefixIcon: Icon(
-                                  Icons.account_circle_outlined,
-                                  size: 20,
-                                  color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
-                                ),
-                                hintText: '03226808199 or name@tradelink.pk',
-                                hintStyle: TextStyle(
-                                  fontSize: 13,
-                                  color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
-                                ),
-                                filled: true,
-                                fillColor: isDark ? const Color(0xFF131A2E) : const Color(0xFFF8FAFC),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide: BorderSide(
-                                    color: isDark ? const Color(0xFF2E3856) : const Color(0xFFCBD5E1),
-                                  ),
-                                ),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide: BorderSide(
-                                    color: isDark ? const Color(0xFF2E3856) : const Color(0xFFE2E8F0),
-                                  ),
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide: const BorderSide(color: AppColors.tradeTeal, width: 1.5),
-                                ),
+                                labelText: FirebaseAuthService.instance.isFirebaseReady
+                                    ? 'Email'
+                                    : 'Email or phone',
+                                prefixIcon: const Icon(Icons.alternate_email_rounded, size: 20),
                               ),
                             ),
-                            const SizedBox(height: 16),
-
-                            // Password Field
-                            Text(
-                              'Password',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: isDark ? AppColors.textPrimaryDark : AppColors.deepNavy,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 14),
                             TextField(
                               controller: _passwordController,
                               obscureText: _obscurePassword,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
-                              ),
+                              textInputAction: TextInputAction.done,
+                              onSubmitted: (_) => _performLogin(),
                               decoration: InputDecoration(
-                                prefixIcon: Icon(
-                                  Icons.lock_outline,
-                                  size: 20,
-                                  color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
-                                ),
+                                labelText: 'Password',
+                                prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
                                 suffixIcon: IconButton(
                                   icon: Icon(
                                     _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
                                     size: 20,
-                                    color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
                                   ),
                                   onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
                                 ),
-                                hintText: 'Enter password',
-                                hintStyle: TextStyle(
-                                  fontSize: 13,
-                                  color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
-                                ),
-                                filled: true,
-                                fillColor: isDark ? const Color(0xFF131A2E) : const Color(0xFFF8FAFC),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide: BorderSide(
-                                    color: isDark ? const Color(0xFF2E3856) : const Color(0xFFCBD5E1),
-                                  ),
-                                ),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide: BorderSide(
-                                    color: isDark ? const Color(0xFF2E3856) : const Color(0xFFE2E8F0),
-                                  ),
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide: const BorderSide(color: AppColors.tradeTeal, width: 1.5),
-                                ),
                               ),
                             ),
-                            const SizedBox(height: 14),
-
-                            // Remember Me & Forgot Password Row
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Row(
-                                  children: [
-                                    SizedBox(
-                                      width: 22,
-                                      height: 22,
-                                      child: Checkbox(
-                                        value: _rememberMe,
-                                        activeColor: AppColors.tradeTeal,
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                                        onChanged: (val) => setState(() => _rememberMe = val ?? false),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      'Remember me',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                TextButton(
-                                  onPressed: _showForgotPasswordDialog,
-                                  style: TextButton.styleFrom(
-                                    padding: EdgeInsets.zero,
-                                    minimumSize: Size.zero,
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  child: const Text(
-                                    'Forgot password?',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.tradeTeal,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 20),
-
-                            // Sign In Button
-                            ElevatedButton(
-                              onPressed: _isLoading ? null : _performLogin,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: isDark ? AppColors.tradeTeal : AppColors.deepNavy,
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(vertical: 15),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                elevation: 2,
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                onPressed: _showForgotPasswordDialog,
+                                child: const Text('Forgot password?'),
                               ),
-                              child: _isLoading
-                                  ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                                      ),
-                                    )
-                                  : Text(
-                                      'Sign In as ${_getRoleTitle(_activeRole)}',
-                                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                                    ),
                             ),
-                            const SizedBox(height: 12),
-
-                            // Face ID / Biometrics & Google Button Row
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton.icon(
-                                    onPressed: _performBiometricLogin,
-                                    icon: const Icon(Icons.fingerprint, color: AppColors.tradeTeal, size: 20),
-                                    label: const Text('Bio ID / Sensor'),
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(vertical: 12),
-                                      side: BorderSide(
-                                        color: isDark ? const Color(0xFF2E3856) : const Color(0xFFE2E8F0),
-                                      ),
-                                      foregroundColor: isDark ? AppColors.textPrimaryDark : AppColors.deepNavy,
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                    ),
-                                  ),
+                            if (_errorMessage != null)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Text(
+                                  _errorMessage!,
+                                  style: const TextStyle(fontSize: 13, color: AppColors.alertRed),
                                 ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: OutlinedButton.icon(
-                                    onPressed: _performLogin,
-                                    icon: Icon(
-                                      Icons.g_mobiledata,
-                                      color: isDark ? Colors.white : AppColors.deepNavy,
-                                      size: 26,
-                                    ),
-                                    label: const Text('Google SSO'),
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(vertical: 12),
-                                      side: BorderSide(
-                                        color: isDark ? const Color(0xFF2E3856) : const Color(0xFFE2E8F0),
-                                      ),
-                                      foregroundColor: isDark ? AppColors.textPrimaryDark : AppColors.deepNavy,
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                    ),
-                                  ),
-                                ),
-                              ],
+                              ),
+                            GlassButton(
+                              label: 'Sign In as ${_getRoleTitle(_activeRole)}',
+                              loading: _isLoading,
+                              onPressed: _performLogin,
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 20),
-
-                      // Register Footer
+                      const SizedBox(height: 16),
+                      GlassButton(
+                        label: 'Use biometrics',
+                        icon: Icons.fingerprint_rounded,
+                        secondary: true,
+                        onPressed: _isLoading ? null : _performBiometricLogin,
+                      ),
+                      const SizedBox(height: 18),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Text(
-                            "Don't have an account? ",
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight,
-                            ),
-                          ),
-                          GestureDetector(
-                            onTap: _navigateToRegistration,
-                            child: const Text(
-                              'Create Account',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.tradeTeal,
-                              ),
-                            ),
+                          Text('New here?', style: TextStyle(fontSize: 13.5, color: Glass.muted(context))),
+                          TextButton(
+                            onPressed: _navigateToRegistration,
+                            child: const Text('Create an account'),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
+                      const PrivacyPolicyLink(),
+                      Text(
+                        backendLabel,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 11.5, color: Glass.muted(context).withValues(alpha: 0.8)),
+                      ),
                     ],
                   ),
                 ),
@@ -986,37 +640,15 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _buildQuickFillChip({
-    required String label,
-    required UserRole role,
-    required bool isDark,
-  }) {
-    final isCurrent = _activeRole == role;
-
-    return ActionChip(
-      avatar: Icon(
-        _getRoleIcon(role),
-        size: 14,
-        color: isCurrent ? AppColors.tradeTeal : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
-      ),
-      label: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
-          color: isCurrent
-              ? (isDark ? Colors.white : AppColors.deepNavy)
-              : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
-        ),
-      ),
-      backgroundColor: isCurrent
-          ? (isDark ? AppColors.tradeTeal.withValues(alpha: 0.2) : AppColors.tealTint)
-          : (isDark ? AppColors.cardDark : Colors.white),
-      side: BorderSide(
-        color: isCurrent ? AppColors.tradeTeal : (isDark ? const Color(0xFF2E3856) : const Color(0xFFE2E8F0)),
-      ),
-      onPressed: () => _fillRoleCredentials(role),
-    );
+  void _backToRoleSelection() {
+    if (Navigator.canPop(context)) {
+      Navigator.pop(context);
+    } else {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => AccountTypeScreen(initialRole: _activeRole)),
+      );
+    }
   }
 
   String _getRoleTitle(UserRole role) {
@@ -1032,29 +664,16 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  String _getRoleDescription(UserRole role) {
-    switch (role) {
-      case UserRole.importer:
-        return 'Buyer Mode • RFQs, Escrow & Tracking';
-      case UserRole.exporter:
-        return 'Supplier Mode • Catalog & Shipments';
-      case UserRole.admin:
-        return 'Superadmin • Full Governance';
-      case UserRole.agent:
-        return 'Broker Mode • Quotations & Commission Deals';
-    }
-  }
-
   IconData _getRoleIcon(UserRole role) {
     switch (role) {
       case UserRole.importer:
-        return Icons.shopping_bag_rounded;
+        return Icons.south_west_rounded;
       case UserRole.exporter:
-        return Icons.factory_rounded;
+        return Icons.north_east_rounded;
       case UserRole.admin:
-        return Icons.admin_panel_settings_rounded;
+        return Icons.admin_panel_settings_outlined;
       case UserRole.agent:
-        return Icons.business_center_rounded;
+        return Icons.handshake_outlined;
     }
   }
 }
