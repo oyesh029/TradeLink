@@ -5,6 +5,16 @@ whole deal cycle — clients and suppliers, RFQs, quotations, negotiation, order
 inspections, disputes, shipments, customs, documents, invoices, payments, letters of
 credit, FX rates, reports and tasks — for agents, importers and exporters.
 
+## Contributors
+
+| # | Name | Role | Details |
+|---|---|---|---|
+| 1 | **Awais** | Group Member | `@oyesh029` |
+| 2 | **Furqan** | Group Member | — |
+| 3 | **Umar** | Group Member | — |
+
+See [CONTRIBUTORS.md](CONTRIBUTORS.md) for the collaboration workflow and contribution guide.
+
 Highlights:
 
 - **Works without a signal.** Every module saves on the device first. Clients, suppliers

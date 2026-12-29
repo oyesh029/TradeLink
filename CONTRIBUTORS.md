@@ -3,9 +3,12 @@
 TradeLink is developed as a group project for **MAD (Mobile Application Development)** at COMSATS University Islamabad, Sahiwal Campus.
 
 ## Team Members
-- **Awais** — Team Member
-- **Furqan** — Team Member
-- **Umar** — Team Member
+
+| # | Name | Role | GitHub |
+|---|---|---|---|
+| 1 | **Awais** | Group Member | `@oyesh029` |
+| 2 | **Furqan** | Group Member | — |
+| 3 | **Umar** | Group Member | — |
 
 ## How Team Members Contribute on GitHub
 To ensure every member appears in GitHub's **Contributors** graph and commit history with their own authentic commits:
