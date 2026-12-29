@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import '../state/trade_state.dart';
+import 'api/tradelink_api_client.dart';
 import 'firebase_auth_service.dart';
 import 'supabase/supabase_backend.dart';
 import 'sync/firestore_trade_sync.dart';
@@ -70,15 +71,49 @@ class BackendCoordinator extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Pulls FX rates from Supabase Postgres (falls back to bundled rates).
+  /// Pulls FX rates and HS tariff codes from Supabase Postgres or the pure-Dart
+  /// TradeLink API gateway (falls back cleanly to bundled offline data).
   Future<void> refreshReferenceData() async {
     final state = _state;
-    if (state == null || !supabaseReady) return;
+    if (state == null) return;
+    if (supabaseReady) {
+      try {
+        final rates = await SupabaseBackend.instance.fetchFxRates();
+        if (rates.isNotEmpty) state.setCurrencyRates(rates);
+      } catch (e) {
+        debugPrint('TradeLink: FX rates unavailable, using bundled rates ($e)');
+      }
+      try {
+        final codes = await SupabaseBackend.instance.searchHsCodes('');
+        if (codes.isNotEmpty) state.setHsCatalog(codes);
+      } catch (e) {
+        debugPrint('TradeLink: HS codes unavailable, using bundled catalogue ($e)');
+      }
+      return;
+    }
+    if (TradeLinkApiClient.instance.lastHealth?.online == true) {
+      await syncFromDartBackend();
+    }
+  }
+
+  /// Fetches live FX rates and HS tariff catalog directly from `bin/tradelink_server.dart`.
+  Future<({bool ok, int fxCount, int hsCount, String message})> syncFromDartBackend() async {
+    final state = _state;
+    if (state == null) return (ok: false, fxCount: 0, hsCount: 0, message: 'App state not initialized.');
     try {
-      final rates = await SupabaseBackend.instance.fetchFxRates();
+      final api = TradeLinkApiClient.instance;
+      final rates = await api.fetchFxRates();
+      final codes = await api.searchHsCodes('');
       if (rates.isNotEmpty) state.setCurrencyRates(rates);
+      if (codes.isNotEmpty) state.setHsCatalog(codes);
+      return (
+        ok: true,
+        fxCount: rates.length,
+        hsCount: codes.length,
+        message: 'Synced ${rates.length} FX rates & ${codes.length} HS codes',
+      );
     } catch (e) {
-      debugPrint('TradeLink: FX rates unavailable, using bundled rates ($e)');
+      return (ok: false, fxCount: 0, hsCount: 0, message: 'Sync failed: $e');
     }
   }
 

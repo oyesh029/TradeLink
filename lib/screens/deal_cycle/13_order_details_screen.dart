@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../models/trade_models.dart';
 import '../../state/trade_state.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/glass/glass.dart';
+import '../../widgets/glass/smooth_motion.dart';
 import '../logistics/14_shipment_tracking_screen.dart';
 
 /// Module 13: One order — value, progress and a clean milestone timeline.
@@ -32,46 +34,60 @@ class OrderDetailsScreen extends StatelessWidget {
       body: ListView(
         padding: Glass.pagePadding,
         children: [
-          GlassCard(
-            padding: const EdgeInsets.all(22),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text('Order value', style: TextStyle(fontSize: 13, color: Glass.muted(context))),
-                    const Spacer(),
-                    StatusPill(order.status, color: statusColor(order.status)),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  money(order.orderValue),
-                  style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700, letterSpacing: -1, color: Glass.text(context)),
-                ),
-                const SizedBox(height: 14),
-                GlassProgress(value: order.progressPct / 100),
-                const SizedBox(height: 8),
-                Text(
-                  '$done of ${order.milestones.length} milestones · ${order.progressPct}%',
-                  style: TextStyle(fontSize: 12.5, color: Glass.muted(context)),
-                ),
-                const SizedBox(height: 10),
-                InfoRow('Buyer', order.buyerName),
-                InfoRow('Seller', order.sellerName),
-                InfoRow('Commission', money(order.agentCommission)),
-              ],
+          SmoothReveal(
+            child: GlassCard(
+              tint: statusColor(order.status),
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      Text('Order value', style: TextStyle(fontSize: 13, color: Glass.muted(context))),
+                      StatusPill(order.status, color: statusColor(order.status)),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  AnimatedMoneyCounter(
+                    value: order.orderValue,
+                    style: TextStyle(
+                      fontSize: 32,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -1,
+                      color: Glass.text(context),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  GlassProgress(value: (order.progressPct / 100).clamp(0.0, 1.0)),
+                  const SizedBox(height: 8),
+                  Text(
+                    '$done of ${order.milestones.length} milestones · ${order.progressPct}%',
+                    style: TextStyle(fontSize: 12.5, color: Glass.muted(context)),
+                  ),
+                  const SizedBox(height: 10),
+                  InfoRow('Buyer', order.buyerName),
+                  InfoRow('Seller', order.sellerName),
+                  InfoRow('Commission', money(order.agentCommission)),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 10),
           const SectionHeader('Milestones'),
-          GlassCard(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 6),
-            child: Column(
-              children: [
-                for (var i = 0; i < order.milestones.length; i++)
-                  _MilestoneRow(milestone: order.milestones[i], isLast: i == order.milestones.length - 1),
-              ],
+          SmoothReveal(
+            duration: const Duration(milliseconds: 390),
+            child: GlassCard(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 6),
+              child: Column(
+                children: [
+                  for (var i = 0; i < order.milestones.length; i++)
+                    _MilestoneRow(milestone: order.milestones[i], isLast: i == order.milestones.length - 1),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 18),
@@ -79,7 +95,11 @@ class OrderDetailsScreen extends StatelessWidget {
             GlassButton(
               label: 'Complete next milestone',
               icon: Icons.check_rounded,
-              onPressed: () => state.advanceOrderMilestone(order.orderId),
+              onPressed: () {
+                HapticFeedback.mediumImpact();
+                state.advanceOrderMilestone(order.orderId);
+                showGlassToast(context, 'Order milestone completed');
+              },
             ),
         ],
       ),

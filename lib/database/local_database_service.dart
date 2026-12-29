@@ -5,6 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
+import '../core/api/pagination.dart';
+import '../core/security/audit_hash_chain.dart';
+import '../core/security/security_service.dart';
 import '../models/trade_models.dart';
 
 class LocalDatabaseService {
@@ -19,6 +22,7 @@ class LocalDatabaseService {
   final Map<String, Map<String, dynamic>> _fallbackUsers = {};
   final Map<String, String> _fallbackPreferences = {};
   final List<Map<String, dynamic>> _fallbackLoginLogs = [];
+  final AuditHashChain auditChain = AuditHashChain();
   final Map<String, Map<String, dynamic>> _fallbackDocuments = {};
   final Map<String, Map<String, dynamic>> _fallbackClients = {};
 
@@ -164,7 +168,7 @@ class LocalDatabaseService {
 
       _isUsingSqlite = true;
       _isInitialized = true;
-      debugPrint('LocalDatabaseService: SQLite connected successfully at $dbPath');
+      debugPrint('LocalDatabaseService: SQLite connected successfully.');
     } catch (e) {
       debugPrint('LocalDatabaseService: SQLite init fallback to local memory/file engine: $e');
       _initFallbackStorage();
@@ -184,10 +188,10 @@ class LocalDatabaseService {
       {
         'user_id': 'usr-001',
         'email': 'awais@tradelink.pk',
-        'password': DemoAccounts.password,
+        'password': SecurityService.hashPassword(DemoAccounts.password),
         'full_name': 'Awais Ahmad',
         'company_name': 'Noor Trader',
-        'phone': '03226808199',
+        'phone': '03000000000',
         'role': 'agent',
         'account_tier': 'Premium Agent',
         'dark_mode': 0,
@@ -203,10 +207,10 @@ class LocalDatabaseService {
       {
         'user_id': 'usr-002',
         'email': 'ahmed@alnoor.ae',
-        'password': DemoAccounts.password,
+        'password': SecurityService.hashPassword(DemoAccounts.password),
         'full_name': 'Ahmed Al Noor',
         'company_name': 'Al Noor Traders LLC',
-        'phone': '03226808199',
+        'phone': '03000000000',
         'role': 'importer',
         'account_tier': 'Verified Importer',
         'dark_mode': 0,
@@ -222,10 +226,10 @@ class LocalDatabaseService {
       {
         'user_id': 'usr-003',
         'email': 'sales@shenzhentech.cn',
-        'password': DemoAccounts.password,
+        'password': SecurityService.hashPassword(DemoAccounts.password),
         'full_name': 'Li Wei',
         'company_name': 'Shenzhen Tech Ltd',
-        'phone': '03226808199',
+        'phone': '03000000000',
         'role': 'exporter',
         'account_tier': 'Verified Exporter',
         'dark_mode': 0,
@@ -241,10 +245,10 @@ class LocalDatabaseService {
       {
         'user_id': 'usr-000',
         'email': 'admin@tradelink.pk',
-        'password': DemoAccounts.password,
+        'password': SecurityService.hashPassword(DemoAccounts.password),
         'full_name': 'Master Administrator',
         'company_name': 'TradeLink Global Authority',
-        'phone': '03226808199',
+        'phone': '03000000000',
         'role': 'admin',
         'account_tier': 'Superadmin',
         'dark_mode': 0,
@@ -264,7 +268,8 @@ class LocalDatabaseService {
     await batch.commit(noResult: true);
   }
 
-  /// Sync seeded users into existing SQLite database if password or phone needs update
+  /// Sync seeded users into existing SQLite database only when missing, so
+  /// user-edited credentials (phone, email, password, name) persist on restart.
   Future<void> _syncSeededUsers(Database db) async {
     if (!AppConfig.demoAccountsEnabled) return;
     final now = DateTime.now().toIso8601String();
@@ -274,40 +279,40 @@ class LocalDatabaseService {
       {
         'user_id': 'usr-001',
         'email': 'awais@tradelink.pk',
-        'password': DemoAccounts.password,
+        'password': SecurityService.hashPassword(DemoAccounts.password),
         'full_name': 'Awais Ahmad',
         'company_name': 'Noor Trader',
-        'phone': '03226808199',
+        'phone': '03000000000',
         'role': 'agent',
         'account_tier': 'Premium Agent',
       },
       {
         'user_id': 'usr-002',
         'email': 'ahmed@alnoor.ae',
-        'password': DemoAccounts.password,
+        'password': SecurityService.hashPassword(DemoAccounts.password),
         'full_name': 'Ahmed Al Noor',
         'company_name': 'Al Noor Traders LLC',
-        'phone': '03226808199',
+        'phone': '03000000000',
         'role': 'importer',
         'account_tier': 'Verified Importer',
       },
       {
         'user_id': 'usr-003',
         'email': 'sales@shenzhentech.cn',
-        'password': DemoAccounts.password,
+        'password': SecurityService.hashPassword(DemoAccounts.password),
         'full_name': 'Li Wei',
         'company_name': 'Shenzhen Tech Ltd',
-        'phone': '03226808199',
+        'phone': '03000000000',
         'role': 'exporter',
         'account_tier': 'Verified Exporter',
       },
       {
         'user_id': 'usr-000',
         'email': 'admin@tradelink.pk',
-        'password': DemoAccounts.password,
+        'password': SecurityService.hashPassword(DemoAccounts.password),
         'full_name': 'Master Administrator',
         'company_name': 'TradeLink Global Authority',
-        'phone': '03226808199',
+        'phone': '03000000000',
         'role': 'admin',
         'account_tier': 'Superadmin',
       },
@@ -322,7 +327,7 @@ class LocalDatabaseService {
           'created_at': now,
           'last_login': now,
         },
-        conflictAlgorithm: ConflictAlgorithm.replace,
+        conflictAlgorithm: ConflictAlgorithm.ignore,
       );
     }
 
@@ -354,14 +359,32 @@ class LocalDatabaseService {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
     }
+    batch.insert(
+      'app_preferences',
+      {'pref_key': 'clients_seeded', 'pref_value': 'true'},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
     await batch.commit(noResult: true);
   }
 
   Future<void> _syncSeededClients(Database db) async {
+    final seededRows = await db.query(
+      'app_preferences',
+      where: 'pref_key = ?',
+      whereArgs: ['clients_seeded'],
+      limit: 1,
+    );
+    if (seededRows.isNotEmpty) return;
     final countResult = await db.rawQuery('SELECT COUNT(*) as cnt FROM clients');
     final count = countResult.isNotEmpty ? (countResult.first['cnt'] as int? ?? 0) : 0;
     if (count == 0) {
       await _seedDefaultClients(db);
+    } else {
+      await db.insert(
+        'app_preferences',
+        {'pref_key': 'clients_seeded', 'pref_value': 'true'},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
     }
   }
 
@@ -461,59 +484,62 @@ class LocalDatabaseService {
 
   void _initFallbackStorage() {
     final now = DateTime.now().toIso8601String();
-    _fallbackUsers['awais@tradelink.pk'] = {
-      'user_id': 'usr-001',
-      'email': 'awais@tradelink.pk',
-      'password': DemoAccounts.password,
-      'full_name': 'Awais Ahmad',
-      'company_name': 'Noor Trader',
-      'phone': '03226808199',
-      'role': 'agent',
-      'account_tier': 'Premium Agent',
-      'dark_mode': 0,
-      'created_at': now,
-      'last_login': now,
-    };
-    _fallbackUsers['ahmed@alnoor.ae'] = {
-      'user_id': 'usr-002',
-      'email': 'ahmed@alnoor.ae',
-      'password': DemoAccounts.password,
-      'full_name': 'Ahmed Al Noor',
-      'company_name': 'Al Noor Traders LLC',
-      'phone': '03226808199',
-      'role': 'importer',
-      'account_tier': 'Verified Importer',
-      'dark_mode': 0,
-      'created_at': now,
-      'last_login': now,
-    };
-    _fallbackUsers['sales@shenzhentech.cn'] = {
-      'user_id': 'usr-003',
-      'email': 'sales@shenzhentech.cn',
-      'password': DemoAccounts.password,
-      'full_name': 'Li Wei',
-      'company_name': 'Shenzhen Tech Ltd',
-      'phone': '03226808199',
-      'role': 'exporter',
-      'account_tier': 'Verified Exporter',
-      'dark_mode': 0,
-      'created_at': now,
-      'last_login': now,
-    };
-    _fallbackUsers['admin@tradelink.pk'] = {
-      'user_id': 'usr-000',
-      'email': 'admin@tradelink.pk',
-      'password': DemoAccounts.password,
-      'full_name': 'Master Administrator',
-      'company_name': 'TradeLink Global Authority',
-      'phone': '03226808199',
-      'role': 'admin',
-      'account_tier': 'Superadmin',
-      'dark_mode': 0,
-      'created_at': now,
-      'last_login': now,
-    };
+    if (AppConfig.demoAccountsEnabled) {
+      _fallbackUsers['awais@tradelink.pk'] = {
+        'user_id': 'usr-001',
+        'email': 'awais@tradelink.pk',
+        'password': SecurityService.hashPassword(DemoAccounts.password),
+        'full_name': 'Awais Ahmad',
+        'company_name': 'Noor Trader',
+        'phone': '03000000000',
+        'role': 'agent',
+        'account_tier': 'Premium Agent',
+        'dark_mode': 0,
+        'created_at': now,
+        'last_login': now,
+      };
+      _fallbackUsers['ahmed@alnoor.ae'] = {
+        'user_id': 'usr-002',
+        'email': 'ahmed@alnoor.ae',
+        'password': SecurityService.hashPassword(DemoAccounts.password),
+        'full_name': 'Ahmed Al Noor',
+        'company_name': 'Al Noor Traders LLC',
+        'phone': '03000000000',
+        'role': 'importer',
+        'account_tier': 'Verified Importer',
+        'dark_mode': 0,
+        'created_at': now,
+        'last_login': now,
+      };
+      _fallbackUsers['sales@shenzhentech.cn'] = {
+        'user_id': 'usr-003',
+        'email': 'sales@shenzhentech.cn',
+        'password': SecurityService.hashPassword(DemoAccounts.password),
+        'full_name': 'Li Wei',
+        'company_name': 'Shenzhen Tech Ltd',
+        'phone': '03000000000',
+        'role': 'exporter',
+        'account_tier': 'Verified Exporter',
+        'dark_mode': 0,
+        'created_at': now,
+        'last_login': now,
+      };
+      _fallbackUsers['admin@tradelink.pk'] = {
+        'user_id': 'usr-000',
+        'email': 'admin@tradelink.pk',
+        'password': SecurityService.hashPassword(DemoAccounts.password),
+        'full_name': 'Master Administrator',
+        'company_name': 'TradeLink Global Authority',
+        'phone': '03000000000',
+        'role': 'admin',
+        'account_tier': 'Superadmin',
+        'dark_mode': 0,
+        'created_at': now,
+        'last_login': now,
+      };
+    }
     _fallbackPreferences['dark_mode'] = 'false';
+    _fallbackPreferences['clients_seeded'] = 'true';
 
     // Seed fallback clients
     for (final c in _getDefaultSeedClients()) {
@@ -609,16 +635,36 @@ class LocalDatabaseService {
       return null;
     }
 
-    // Check password
+    // Check password with constant-time salted PBKDF2 verification.
     final storedPassword = userMap['password'] as String?;
-    if (storedPassword != null && storedPassword.isNotEmpty && storedPassword != password.trim()) {
-      await logLoginAttempt(cleanInput, userMap['role'] as String? ?? 'unknown', false);
+    final candidatePassword = password.trim();
+    if (storedPassword != null &&
+        storedPassword.isNotEmpty &&
+        !SecurityService.verifyPassword(candidatePassword, storedPassword)) {
+      await logLoginAttempt(SecurityService.redactIdentifier(cleanInput), userMap['role'] as String? ?? 'unknown', false);
       return null;
+    }
+
+    // Transparently upgrade any legacy plaintext password to PBKDF2 on login.
+    final matchedUserId = userMap['user_id'] as String?;
+    if (storedPassword != null &&
+        storedPassword.isNotEmpty &&
+        !SecurityService.isHashedPassword(storedPassword)) {
+      final upgradedHash = SecurityService.hashPassword(candidatePassword);
+      if (_isUsingSqlite && _db != null && matchedUserId != null) {
+        await _db!.update(
+          'users',
+          {'password': upgradedHash},
+          where: 'user_id = ?',
+          whereArgs: [matchedUserId],
+        );
+      } else {
+        userMap['password'] = upgradedHash;
+      }
     }
 
     // Success - update last login
     final now = DateTime.now().toIso8601String();
-    final matchedUserId = userMap['user_id'] as String?;
     if (_isUsingSqlite && _db != null && matchedUserId != null) {
       await _db!.update(
         'users',
@@ -630,7 +676,7 @@ class LocalDatabaseService {
       userMap['last_login'] = now;
     }
 
-    await logLoginAttempt(cleanInput, userMap['role'] as String? ?? 'unknown', true);
+    await logLoginAttempt(SecurityService.redactIdentifier(cleanInput), userMap['role'] as String? ?? 'unknown', true);
 
     return UserProfile(
       userId: userMap['user_id'] as String? ?? 'usr-${DateTime.now().millisecondsSinceEpoch}',
@@ -663,7 +709,7 @@ class LocalDatabaseService {
         updateData['email'] = newEmail.trim().toLowerCase();
       }
       if (newPassword != null && newPassword.trim().isNotEmpty) {
-        updateData['password'] = newPassword.trim();
+        updateData['password'] = SecurityService.hashPassword(newPassword.trim());
       }
       if (newFullName != null && newFullName.trim().isNotEmpty) {
         updateData['full_name'] = newFullName.trim();
@@ -675,18 +721,30 @@ class LocalDatabaseService {
       if (updateData.isEmpty) return true;
 
       if (_isUsingSqlite && _db != null) {
-        await _db!.update(
+        final updatedRows = await _db!.update(
           'users',
           updateData,
-          where: 'user_id = ? OR LOWER(email) = ? OR phone = ?',
-          whereArgs: [userId, (newEmail ?? userId).toLowerCase(), newPhone ?? userId],
+          where: 'user_id = ?',
+          whereArgs: [userId],
         );
+        if (updatedRows == 0) {
+          await _db!.update(
+            'users',
+            updateData,
+            where: 'LOWER(email) = ? OR phone = ?',
+            whereArgs: [userId.trim().toLowerCase(), userId.trim()],
+          );
+        }
       }
 
-      // Also update in fallback storage
+      // Also update in fallback storage (strictly matching the original user).
+      final normalizedUserId = userId.trim().toLowerCase();
       for (final key in _fallbackUsers.keys.toList()) {
         final u = _fallbackUsers[key]!;
-        if (u['user_id'] == userId || u['email'] == (newEmail ?? '').toLowerCase() || u['phone'] == userId) {
+        final matchesOwner = u['user_id'] == userId ||
+            (u['email'] as String? ?? '').toLowerCase() == normalizedUserId ||
+            u['phone'] == userId.trim();
+        if (matchesOwner) {
           updateData.forEach((k, v) => u[k] = v);
           if (newEmail != null && newEmail.trim().toLowerCase() != key) {
             _fallbackUsers.remove(key);
@@ -712,7 +770,7 @@ class LocalDatabaseService {
     final userMap = {
       'user_id': profile.userId,
       'email': cleanEmail,
-      'password': password.trim(),
+      'password': SecurityService.hashPassword(password.trim()),
       'full_name': profile.fullName,
       'company_name': profile.companyName,
       'phone': profile.phone,
@@ -761,6 +819,39 @@ class LocalDatabaseService {
       debugPrint('LocalDatabaseService: getThemePreference error: $e');
     }
     return false;
+  }
+
+  /// Reads a free-form value from the local key-value store.
+  Future<String?> getPreference(String key) async {
+    await initialize();
+    try {
+      if (_isUsingSqlite && _db != null) {
+        final rows = await _db!.query('app_preferences', where: 'pref_key = ?', whereArgs: [key], limit: 1);
+        return rows.isEmpty ? null : rows.first['pref_value'] as String?;
+      }
+      return _fallbackPreferences[key];
+    } catch (e) {
+      debugPrint('LocalDatabaseService: getPreference($key) error: $e');
+      return null;
+    }
+  }
+
+  /// Writes a free-form value to the local key-value store.
+  Future<void> savePreference(String key, String value) async {
+    await initialize();
+    try {
+      if (_isUsingSqlite && _db != null) {
+        await _db!.insert(
+          'app_preferences',
+          {'pref_key': key, 'pref_value': value},
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } else {
+        _fallbackPreferences[key] = value;
+      }
+    } catch (e) {
+      debugPrint('LocalDatabaseService: savePreference($key) error: $e');
+    }
   }
 
   /// Save theme mode (Dark / Light) to local database
@@ -825,7 +916,10 @@ class LocalDatabaseService {
           _fallbackPreferences['last_biometric_email'] = cleanEmail;
         }
       }
-      debugPrint('LocalDatabaseService: Biometric preference for $cleanEmail set to $enabled');
+      debugPrint(
+        'LocalDatabaseService: Biometric preference for '
+        '${SecurityService.redactIdentifier(cleanEmail)} set to $enabled',
+      );
     } catch (e) {
       debugPrint('LocalDatabaseService: saveBiometricPreference error: $e');
     }
@@ -886,16 +980,21 @@ class LocalDatabaseService {
   /// Authenticate user directly via verified biometric signature
   Future<UserProfile?> authenticateViaBiometrics({String? email}) async {
     await initialize();
-    String? targetEmail = email?.trim().toLowerCase();
-    targetEmail ??= await getLastBiometricEmail();
-    targetEmail ??= 'awais@tradelink.pk'; // Default fallback to primary broker
+    final explicitEmail = email?.trim().toLowerCase();
+    String? targetEmail = (explicitEmail != null && explicitEmail.isNotEmpty)
+        ? explicitEmail
+        : await getLastBiometricEmail();
+    if ((targetEmail == null || targetEmail.isEmpty) && AppConfig.demoAccountsEnabled) {
+      targetEmail = 'awais@tradelink.pk';
+    }
+    if (targetEmail == null || targetEmail.isEmpty) return null;
 
     Map<String, dynamic>? userMap;
     if (_isUsingSqlite && _db != null) {
       final results = await _db!.query(
         'users',
-        where: 'LOWER(email) = ?',
-        whereArgs: [targetEmail],
+        where: 'LOWER(email) = ? OR phone = ?',
+        whereArgs: [targetEmail, email?.trim() ?? targetEmail],
         limit: 1,
       );
       if (results.isNotEmpty) {
@@ -903,25 +1002,36 @@ class LocalDatabaseService {
       }
     } else {
       userMap = _fallbackUsers[targetEmail];
+      if (userMap == null) {
+        for (final u in _fallbackUsers.values) {
+          if (u['phone'] == (email?.trim() ?? targetEmail)) {
+            userMap = u;
+            break;
+          }
+        }
+      }
     }
 
-    if (userMap == null) {
-      // Fallback to first available user
-      if (_fallbackUsers.isNotEmpty) {
-        userMap = _fallbackUsers.values.first;
-      }
+    if (userMap == null &&
+        AppConfig.demoAccountsEnabled &&
+        (explicitEmail == null || explicitEmail.isEmpty) &&
+        _fallbackUsers.isNotEmpty) {
+      userMap = _fallbackUsers.values.first;
     }
 
     if (userMap == null) return null;
 
     final now = DateTime.now().toIso8601String();
-    if (_isUsingSqlite && _db != null) {
+    final matchedUserId = userMap['user_id'] as String?;
+    if (_isUsingSqlite && _db != null && matchedUserId != null) {
       await _db!.update(
         'users',
         {'last_login': now},
-        where: 'LOWER(email) = ?',
-        whereArgs: [targetEmail],
+        where: 'user_id = ?',
+        whereArgs: [matchedUserId],
       );
+    } else {
+      userMap['last_login'] = now;
     }
 
     await logLoginAttempt(targetEmail, userMap['role'] as String? ?? 'agent', true);
@@ -966,14 +1076,23 @@ class LocalDatabaseService {
     return null;
   }
 
-  /// Log login attempt to audit table
+  /// Log login attempt to audit table with identifier redaction (CWE-532)
+  /// and tamper-evident SHA-256 hash chaining.
   Future<void> logLoginAttempt(String email, String role, bool success) async {
     try {
+      final redacted = SecurityService.redactIdentifier(email);
+      final now = DateTime.now().toUtc();
+      auditChain.append(
+        rawActor: email,
+        event: 'login:$role',
+        success: success,
+        timestamp: now,
+      );
       final logEntry = {
-        'email': email,
+        'email': redacted,
         'role': role,
         'status': success ? 'SUCCESS' : 'FAILED',
-        'timestamp': DateTime.now().toIso8601String(),
+        'timestamp': now.toIso8601String(),
       };
       if (_isUsingSqlite && _db != null) {
         await _db!.insert('login_logs', logEntry);
@@ -985,7 +1104,7 @@ class LocalDatabaseService {
     }
   }
 
-  /// Get all registered users in local DB
+  /// Get all registered users in local DB (without exposing password fields).
   Future<List<Map<String, dynamic>>> getAllUsers() async {
     await initialize();
     if (_isUsingSqlite && _db != null) {
@@ -1000,7 +1119,18 @@ class LocalDatabaseService {
         'last_login'
       ]);
     }
-    return _fallbackUsers.values.toList();
+    return _fallbackUsers.values
+        .map((u) => {
+              'user_id': u['user_id'],
+              'email': u['email'],
+              'full_name': u['full_name'],
+              'company_name': u['company_name'],
+              'phone': u['phone'],
+              'role': u['role'],
+              'account_tier': u['account_tier'],
+              'last_login': u['last_login'],
+            })
+        .toList();
   }
 
   /// Save or update a trade document in local DB
@@ -1082,37 +1212,167 @@ class LocalDatabaseService {
         records = _fallbackClients.values.toList();
       }
       if (records.isEmpty) {
-        return await seedDefaultClientsIfEmpty();
+        final alreadySeeded = await getPreference('clients_seeded') == 'true';
+        if (!alreadySeeded) {
+          return await seedDefaultClientsIfEmpty();
+        }
+        return [];
       }
-      return records.map((r) => ClientModel(
-        clientId: r['client_id'] as String,
-        companyName: r['company_name'] as String,
-        country: r['country'] as String,
-        countryCode: r['country_code'] as String? ?? 'XX',
-        role: r['role'] as String,
-        status: r['status'] as String? ?? 'Active',
-        contactPerson: r['contact_person'] as String? ?? '',
-        email: r['email'] as String? ?? '',
-        phone: r['phone'] as String? ?? '',
-        tradeLicense: r['trade_license'] as String? ?? '',
-        paymentTerms: r['payment_terms'] as String? ?? 'LC at sight',
-        totalDeals: r['total_deals'] as int? ?? 1,
-        tradeVolumeUsd: (r['trade_volume_usd'] as num?)?.toDouble() ?? 10000.0,
-        rating: (r['rating'] as num?)?.toDouble() ?? 5.0,
-        notes: (r['notes'] as String?)?.split('||') ?? ['Verified trader organization.'],
-      )).toList();
+      return records.map((r) {
+        final rawNotes = r['notes'] as String?;
+        final notes = (rawNotes == null || rawNotes.isEmpty) ? <String>[] : rawNotes.split('||');
+        return ClientModel(
+          clientId: r['client_id'] as String,
+          companyName: r['company_name'] as String,
+          country: r['country'] as String,
+          countryCode: r['country_code'] as String? ?? 'XX',
+          role: r['role'] as String,
+          status: r['status'] as String? ?? 'Active',
+          contactPerson: r['contact_person'] as String? ?? '',
+          email: r['email'] as String? ?? '',
+          phone: r['phone'] as String? ?? '',
+          tradeLicense: r['trade_license'] as String? ?? '',
+          paymentTerms: r['payment_terms'] as String? ?? 'LC at sight',
+          totalDeals: r['total_deals'] as int? ?? 1,
+          tradeVolumeUsd: (r['trade_volume_usd'] as num?)?.toDouble() ?? 10000.0,
+          rating: (r['rating'] as num?)?.toDouble() ?? 5.0,
+          notes: notes,
+        );
+      }).toList();
     } catch (e) {
       debugPrint('LocalDatabaseService: getAllClients error: $e');
       return _getDefaultSeedClients();
     }
   }
 
-  /// Seed default clients if empty and return them
+  /// Paginated login audit logs using parameterized `LIMIT ? OFFSET ?`.
+  Future<PageResult<Map<String, dynamic>>> getLoginLogsPage(
+    PageRequest request,
+  ) async {
+    await initialize();
+    if (_isUsingSqlite && _db != null) {
+      final rows = await _db!.query(
+        'login_logs',
+        orderBy: 'id DESC',
+        limit: request.pageSize,
+        offset: request.offset,
+      );
+      final countRow = await _db!.rawQuery('SELECT COUNT(*) AS cnt FROM login_logs');
+      final total = countRow.isNotEmpty ? (countRow.first['cnt'] as int? ?? 0) : rows.length;
+      return PageResult<Map<String, dynamic>>(
+        items: rows,
+        hasMore: request.offset + rows.length < total,
+        nextCursor: request.offset + rows.length < total
+            ? '${request.offset + rows.length}'
+            : null,
+        totalCount: total,
+        offset: request.offset,
+        pageSize: request.pageSize,
+      );
+    }
+    return PageResult.fromList(_fallbackLoginLogs.reversed.toList(), request);
+  }
+
+  /// Paginated client listing using parameterized `LIMIT ? OFFSET ?`.
+  Future<PageResult<ClientModel>> getClientsPage(PageRequest request) async {
+    await initialize();
+    if (_isUsingSqlite && _db != null) {
+      final rows = await _db!.query(
+        'clients',
+        orderBy: 'company_name ASC',
+        limit: request.pageSize,
+        offset: request.offset,
+      );
+      final countRow = await _db!.rawQuery('SELECT COUNT(*) AS cnt FROM clients');
+      final total = countRow.isNotEmpty ? (countRow.first['cnt'] as int? ?? 0) : rows.length;
+      final items = rows.map(_clientFromRow).toList();
+      return PageResult<ClientModel>(
+        items: items,
+        hasMore: request.offset + items.length < total,
+        nextCursor: request.offset + items.length < total
+            ? '${request.offset + items.length}'
+            : null,
+        totalCount: total,
+        offset: request.offset,
+        pageSize: request.pageSize,
+      );
+    }
+    final all = _fallbackClients.values.map(_clientFromRow).toList()
+      ..sort((a, b) => a.companyName.compareTo(b.companyName));
+    return PageResult.fromList(all, request);
+  }
+
+  /// Batched parameterized lookup replacing N+1 per-ID queries.
+  Future<Map<String, ClientModel>> getClientsByIds(Iterable<String> ids) async {
+    await initialize();
+    final unique = ids.where((id) => id.trim().isNotEmpty).toSet().toList();
+    if (unique.isEmpty) return const {};
+    if (_isUsingSqlite && _db != null) {
+      final placeholders = List.filled(unique.length, '?').join(',');
+      final rows = await _db!.query(
+        'clients',
+        where: 'client_id IN ($placeholders)',
+        whereArgs: unique,
+      );
+      return {
+        for (final r in rows) r['client_id'] as String: _clientFromRow(r),
+      };
+    }
+    return {
+      for (final id in unique)
+        if (_fallbackClients.containsKey(id)) id: _clientFromRow(_fallbackClients[id]!),
+    };
+  }
+
+  ClientModel _clientFromRow(Map<String, dynamic> r) {
+    final rawNotes = r['notes'] as String?;
+    final notes = (rawNotes == null || rawNotes.isEmpty) ? <String>[] : rawNotes.split('||');
+    return ClientModel(
+      clientId: r['client_id'] as String,
+      companyName: r['company_name'] as String,
+      country: r['country'] as String,
+      countryCode: r['country_code'] as String? ?? 'XX',
+      role: r['role'] as String,
+      status: r['status'] as String? ?? 'Active',
+      contactPerson: r['contact_person'] as String? ?? '',
+      email: r['email'] as String? ?? '',
+      phone: r['phone'] as String? ?? '',
+      tradeLicense: r['trade_license'] as String? ?? '',
+      paymentTerms: r['payment_terms'] as String? ?? 'LC at sight',
+      totalDeals: r['total_deals'] as int? ?? 1,
+      tradeVolumeUsd: (r['trade_volume_usd'] as num?)?.toDouble() ?? 10000.0,
+      rating: (r['rating'] as num?)?.toDouble() ?? 5.0,
+      notes: notes,
+    );
+  }
+
+  /// Seed default clients if empty and return them in a single batch (no N+1).
   Future<List<ClientModel>> seedDefaultClientsIfEmpty() async {
     final defaultClients = _getDefaultSeedClients();
-    for (final c in defaultClients) {
-      await saveClient(c);
+    if (_isUsingSqlite && _db != null) {
+      await _seedDefaultClients(_db!);
+      return defaultClients;
     }
+    for (final c in defaultClients) {
+      _fallbackClients[c.clientId] = {
+        'client_id': c.clientId,
+        'company_name': c.companyName,
+        'country': c.country,
+        'country_code': c.countryCode,
+        'role': c.role,
+        'status': c.status,
+        'contact_person': c.contactPerson,
+        'email': c.email,
+        'phone': c.phone,
+        'trade_license': c.tradeLicense,
+        'payment_terms': c.paymentTerms,
+        'total_deals': c.totalDeals,
+        'trade_volume_usd': c.tradeVolumeUsd,
+        'rating': c.rating,
+        'notes': c.notes.join('||'),
+      };
+    }
+    await savePreference('clients_seeded', 'true');
     return defaultClients;
   }
 
@@ -1142,7 +1402,7 @@ class LocalDatabaseService {
       } else {
         _fallbackClients[client.clientId] = row;
       }
-      debugPrint('LocalDatabaseService: saved trader ${client.companyName} (${client.clientId})');
+      debugPrint('LocalDatabaseService: saved trader (${client.clientId})');
       return true;
     } catch (e) {
       debugPrint('LocalDatabaseService: saveClient error: $e');

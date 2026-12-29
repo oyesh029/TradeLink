@@ -1,0 +1,3 @@
+tags:
+  audit:
+    skip: "Slow tap-everything audit. Run with: flutter test --run-skipped -t audit"

@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
+import '../core/api/pagination.dart';
 import '../models/firestore_client_model.dart';
+import 'user_collection_repository.dart' show settleCloudWrite;
 
 /// User-friendly exception surfaced by [ClientRepository] operations.
 class ClientRepositoryException implements Exception {
@@ -113,6 +115,59 @@ class ClientFirestoreRepository implements ClientRepository {
     }
   }
 
+  /// Cursor-paginated fetch for large client directories.
+  Future<PageResult<FirestoreClient>> fetchClientsPage(
+    String uid, {
+    PageRequest request = const PageRequest(pageSize: 25),
+  }) async {
+    try {
+      var query = _clientsRef(uid)
+          .orderBy('createdAt', descending: true)
+          .limit(request.pageSize);
+      final cursor = request.cursor;
+      if (cursor is DocumentSnapshot<Map<String, dynamic>>) {
+        query = query.startAfterDocument(cursor);
+      }
+      final snap = await query.get().timeout(const Duration(seconds: 8));
+      final items = snap.docs.map((doc) => FirestoreClient.fromFirestore(doc)).toList();
+      final hasMore = snap.docs.length == request.pageSize;
+      return PageResult<FirestoreClient>(
+        items: items,
+        hasMore: hasMore,
+        nextCursor: hasMore ? snap.docs.last : null,
+        offset: request.offset,
+        pageSize: request.pageSize,
+      );
+    } catch (e) {
+      throw ClientRepositoryException(
+        mapFirestoreError(e),
+        code: e is FirebaseException ? e.code : 'fetch-page-failed',
+      );
+    }
+  }
+
+  /// Batched lookup replacing N+1 per-ID `.get()` calls.
+  /// Chunks IDs into groups of 30 (Firestore `whereIn` limit).
+  Future<Map<String, FirestoreClient>> fetchClientsByIds(
+    String uid,
+    Iterable<String> ids,
+  ) async {
+    final unique = ids.where((id) => id.trim().isNotEmpty).toSet().toList();
+    if (unique.isEmpty) return const {};
+    final results = <String, FirestoreClient>{};
+    for (var i = 0; i < unique.length; i += 30) {
+      final chunk = unique.skip(i).take(30).toList();
+      final snap = await _clientsRef(uid)
+          .where(FieldPath.documentId, whereIn: chunk)
+          .get()
+          .timeout(const Duration(seconds: 8));
+      for (final doc in snap.docs) {
+        results[doc.id] = FirestoreClient.fromFirestore(doc);
+      }
+    }
+    return results;
+  }
+
   /// Checks whether another document in `users/{uid}/clients` already uses
   /// the same company name (case-insensitive) or phone number (digits-only).
   Future<void> _ensureNoDuplicate({
@@ -149,6 +204,24 @@ class ClientFirestoreRepository implements ClientRepository {
     }
   }
 
+  /// Runs the duplicate check, but never lets a slow or offline network
+  /// block the save: after a few seconds the check is skipped.
+  Future<void> _checkDuplicates({
+    required String uid,
+    required FirestoreClient client,
+    String? excludeClientId,
+  }) async {
+    try {
+      await _ensureNoDuplicate(
+        uid: uid,
+        client: client,
+        excludeClientId: excludeClientId,
+      ).timeout(const Duration(seconds: 6));
+    } on TimeoutException {
+      // Offline: Firestore will still store the record locally and sync it.
+    }
+  }
+
   /// Creates a new client under `users/{uid}/clients` with server timestamps.
   @override
   Future<FirestoreClient> createClient(
@@ -156,9 +229,10 @@ class ClientFirestoreRepository implements ClientRepository {
     FirestoreClient client,
   ) async {
     try {
-      await _ensureNoDuplicate(uid: uid, client: client);
-      final docRef = await _clientsRef(uid).add(
-        client.toMap(isCreate: true, useServerTimestamps: true),
+      await _checkDuplicates(uid: uid, client: client);
+      final docRef = _clientsRef(uid).doc();
+      await settleCloudWrite(
+        docRef.set(client.toMap(isCreate: true, useServerTimestamps: true)),
       );
       return client.copyWith(
         id: docRef.id,
@@ -187,12 +261,14 @@ class ClientFirestoreRepository implements ClientRepository {
     }
 
     try {
-      await _ensureNoDuplicate(
+      await _checkDuplicates(
         uid: uid,
         client: client,
         excludeClientId: client.id,
       );
-      await _clientsRef(uid).doc(client.id).update(client.toUpdateMap());
+      await settleCloudWrite(
+        _clientsRef(uid).doc(client.id).update(client.toUpdateMap()),
+      );
     } on ClientRepositoryException {
       rethrow;
     } catch (e) {
@@ -214,7 +290,7 @@ class ClientFirestoreRepository implements ClientRepository {
     }
 
     try {
-      await _clientsRef(uid).doc(clientId).delete();
+      await settleCloudWrite(_clientsRef(uid).doc(clientId).delete());
     } on ClientRepositoryException {
       rethrow;
     } catch (e) {

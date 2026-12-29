@@ -18,6 +18,8 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta http-equiv="X-Content-Type-Options" content="nosniff">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="description" content="TradeLink — Global Import Export Commission Agent Platform for Deals, Logistics, Escrow, and Compliance.">
 
   <!-- iOS meta tags & icons -->
@@ -31,8 +33,82 @@
 
   <title>TradeLink — Import Export Commission Agent Platform</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 15% 10%, rgba(19,168,158,0.22), transparent 45%),
+                  radial-gradient(circle at 85% 30%, rgba(60,120,230,0.16), transparent 48%),
+                  #eef4fb;
+    }
+    @media (prefers-color-scheme: dark) {
+      html, body {
+        background: radial-gradient(circle at 15% 10%, rgba(19,168,158,0.28), transparent 45%),
+                    radial-gradient(circle at 85% 30%, rgba(79,70,229,0.24), transparent 48%),
+                    #040814;
+      }
+    }
+    #tradelink-boot-shell {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+      color: #0b2545;
+    }
+    @media (prefers-color-scheme: dark) {
+      #tradelink-boot-shell { color: #f8fafc; }
+    }
+    .tl-badge {
+      width: 68px;
+      height: 68px;
+      border-radius: 20px;
+      background: linear-gradient(135deg, #0b2545, #0f766e);
+      border: 1.5px solid rgba(94,234,212,0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-size: 26px;
+      font-weight: 900;
+      letter-spacing: -1px;
+      box-shadow: 0 20px 44px rgba(19,168,158,0.28);
+    }
+    .tl-word { font-size: 26px; font-weight: 800; letter-spacing: -0.8px; }
+    .tl-word span { color: #13a89e; }
+    .tl-bar {
+      width: 160px;
+      height: 3px;
+      border-radius: 4px;
+      background: rgba(148,163,184,0.24);
+      overflow: hidden;
+    }
+    .tl-bar i {
+      display: block;
+      width: 45%;
+      height: 100%;
+      border-radius: 4px;
+      background: linear-gradient(90deg, #0e8c84, #38bdf8);
+      animation: tl-slide 1.1s ease-in-out infinite;
+    }
+    @keyframes tl-slide {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(320%); }
+    }
+  </style>
 </head>
 <body>
+  <div id="tradelink-boot-shell" aria-label="Loading TradeLink">
+    <div class="tl-badge">TL</div>
+    <div class="tl-word">Trade<span>Link</span></div>
+    <div class="tl-bar"><i></i></div>
+  </div>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

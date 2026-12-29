@@ -4,6 +4,8 @@ import '../../models/firestore_records.dart';
 import '../../services/trade_repositories.dart';
 import '../../services/user_collection_repository.dart';
 import '../../state/trade_state.dart';
+import '../../widgets/cloud/device_mode_notice.dart';
+import '../../widgets/glass/drag_drop.dart';
 import '../../widgets/glass/glass.dart';
 
 /// Module 24: Tasks, stored per user in Cloud Firestore
@@ -22,16 +24,31 @@ class _CalendarTasksScreenState extends State<CalendarTasksScreen> {
   late final UserCollectionRepository<TaskRecord> _repo = widget.repository ?? TradeRepositories.tasks;
   late final String _uid = widget.userIdOverride ?? activeUserId();
   Stream<List<TaskRecord>>? _stream;
+  bool _dragging = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_stream != null) return;
     final repo = _repo;
+    final samples = TradeStateInherited.of(context).tasks.map(TaskRecord.fromModel);
     if (repo is LocalUserCollection<TaskRecord>) {
-      repo.seedIfEmpty(_uid, TradeStateInherited.of(context).tasks.map(TaskRecord.fromModel));
+      repo.seedIfEmpty(_uid, samples);
+    } else if (repo is FallbackUserCollection<TaskRecord>) {
+      repo.fallback.seedIfEmpty(_uid, samples);
     }
-    _stream = _uid.isEmpty ? null : repo.watch(_uid);
+    _stream = repo.watch(_uid);
+  }
+
+  /// Set when the cloud may hand over to this device.
+  FallbackUserCollection<TaskRecord>? get _fallback {
+    final repo = _repo;
+    return repo is FallbackUserCollection<TaskRecord> ? repo : null;
+  }
+
+  void _retryCloud() {
+    _fallback?.retryCloud();
+    setState(() => _stream = _repo.watch(_uid));
   }
 
   Future<void> _guard(Future<void> Function() action) async {
@@ -99,10 +116,8 @@ class _CalendarTasksScreenState extends State<CalendarTasksScreen> {
     return GlassScaffold(
       title: 'Tasks',
       subtitle: '${weekdays[today.weekday - 1]}, ${today.day} ${months[today.month - 1]}',
-      actions: [GlassIconButton(icon: Icons.add_rounded, tooltip: 'Add task', onPressed: _stream == null ? null : _add)],
-      body: _stream == null
-          ? const EmptyState(icon: Icons.lock_outline_rounded, message: 'Sign in to manage your tasks')
-          : StreamBuilder<List<TaskRecord>>(
+      actions: [GlassIconButton(icon: Icons.add_rounded, tooltip: 'Add task', onPressed: _add)],
+      body: StreamBuilder<List<TaskRecord>>(
               stream: _stream,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
@@ -118,6 +133,10 @@ class _CalendarTasksScreenState extends State<CalendarTasksScreen> {
                 return ListView(
                   padding: Glass.pagePadding,
                   children: [
+                    DeviceModeNotice(
+                      reason: _fallback?.offlineReason,
+                      onRetry: _uid == localUserId ? null : _retryCloud,
+                    ),
                     GlassCard(
                       child: Row(
                         children: [
@@ -139,10 +158,46 @@ class _CalendarTasksScreenState extends State<CalendarTasksScreen> {
                     ),
                     const SizedBox(height: 10),
                     if (tasks.isEmpty) const EmptyState(icon: Icons.task_alt_rounded, message: 'Nothing planned'),
-                    if (open.isNotEmpty) const SectionHeader('To do'),
-                    for (final t in open) _taskTile(t),
-                    if (done.isNotEmpty) const SectionHeader('Done'),
-                    for (final t in done) _taskTile(t),
+                    if (open.isNotEmpty || _dragging) ...[
+                      const SectionHeader('To do'),
+                      if (_dragging)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: DropZoneBanner<TaskRecord>(
+                            label: 'Drop here to mark To do',
+                            icon: Icons.radio_button_unchecked_rounded,
+                            canAccept: (t) => t != null && t.isDone,
+                            onAccept: (t) => _guard(() => _repo.update(_uid, t.toggled())),
+                          ),
+                        ),
+                      DragTarget<TaskRecord>(
+                        onWillAcceptWithDetails: (d) => d.data.isDone,
+                        onAcceptWithDetails: (d) => _guard(() => _repo.update(_uid, d.data.toggled())),
+                        builder: (context, _, _) => Column(
+                          children: [for (final t in open) _taskTile(t)],
+                        ),
+                      ),
+                    ],
+                    if (done.isNotEmpty || _dragging) ...[
+                      const SectionHeader('Done'),
+                      if (_dragging)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: DropZoneBanner<TaskRecord>(
+                            label: 'Drop here to mark Done',
+                            icon: Icons.check_circle_outline_rounded,
+                            canAccept: (t) => t != null && !t.isDone,
+                            onAccept: (t) => _guard(() => _repo.update(_uid, t.toggled())),
+                          ),
+                        ),
+                      DragTarget<TaskRecord>(
+                        onWillAcceptWithDetails: (d) => !d.data.isDone,
+                        onAcceptWithDetails: (d) => _guard(() => _repo.update(_uid, d.data.toggled())),
+                        builder: (context, _, _) => Column(
+                          children: [for (final t in done) _taskTile(t)],
+                        ),
+                      ),
+                    ],
                   ],
                 );
               },
@@ -153,19 +208,74 @@ class _CalendarTasksScreenState extends State<CalendarTasksScreen> {
   Widget _taskTile(TaskRecord t) {
     return Dismissible(
       key: ValueKey(t.id),
-      direction: DismissDirection.endToStart,
+      direction: _dragging ? DismissDirection.none : DismissDirection.endToStart,
       onDismissed: (_) => _guard(() => _repo.delete(_uid, t.id)),
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 24),
         child: Icon(Icons.delete_outline_rounded, color: Glass.muted(context)),
       ),
-      child: GlassTile(
-        icon: t.isDone ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-        title: t.title,
-        subtitle: [if (t.dueText.isNotEmpty) t.dueText, t.priority].join(' · '),
-        color: t.isDone ? Glass.muted(context) : statusColor(t.priority == 'Normal' ? 'open' : t.priority),
-        onTap: () => _guard(() => _repo.update(_uid, t.toggled())),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: GlassCard(
+          blur: false,
+          radius: 18,
+          onTap: () => _guard(() => _repo.update(_uid, t.toggled())),
+          padding: const EdgeInsets.fromLTRB(6, 12, 14, 12),
+          child: Row(
+            children: [
+              GlassDragHandle<TaskRecord>(
+                data: t,
+                feedbackTitle: t.title,
+                feedbackIcon: t.isDone ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                tooltip: 'Drag between To do and Done',
+                onDragStarted: () => setState(() => _dragging = true),
+                onDragEnd: (_) {
+                  if (mounted) setState(() => _dragging = false);
+                },
+              ),
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: (t.isDone ? Glass.muted(context) : statusColor(t.priority == 'Normal' ? 'open' : t.priority))
+                      .withValues(alpha: Glass.dark(context) ? 0.18 : 0.10),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  t.isDone ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                  size: 20,
+                  color: t.isDone ? Glass.muted(context) : statusColor(t.priority == 'Normal' ? 'open' : t.priority),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      t.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: Glass.text(context),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      [if (t.dueText.isNotEmpty) t.dueText, t.priority].join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, color: Glass.muted(context)),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

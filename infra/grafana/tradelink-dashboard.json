@@ -1,0 +1,41 @@
+{
+  "title": "TradeLink Production SLO Dashboard",
+  "uid": "tradelink-slo",
+  "schemaVersion": 39,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "HTTP Latency (p50 / p95 / p99)",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "tradelink_http_request_duration_ms{quantile=\"0.5\"}", "legendFormat": "p50" },
+        { "expr": "tradelink_http_request_duration_ms{quantile=\"0.95\"}", "legendFormat": "p95 (SLO 500ms)" },
+        { "expr": "tradelink_http_request_duration_ms{quantile=\"0.99\"}", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Request Rate & 5xx Errors",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "rate(tradelink_http_requests_total[1m])", "legendFormat": "req/s" },
+        { "expr": "rate(tradelink_http_errors_total[1m])", "legendFormat": "5xx/s" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Redis Cache Hit Ratio",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 8, "w": 8, "h": 5 },
+      "targets": [
+        {
+          "expr": "tradelink_cache_hits_total / clamp_min(tradelink_cache_hits_total + tradelink_cache_misses_total, 1)",
+          "legendFormat": "Hit Ratio"
+        }
+      ]
+    }
+  ]
+}

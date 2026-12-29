@@ -18,10 +18,11 @@ create or replace function public.firebase_uid()
 returns text
 language sql
 stable
+set search_path = ''
 as $$
   select case
-    when auth.jwt() ->> 'iss' = 'https://securetoken.google.com/mad-auth-lab-03'
-      then nullif(auth.jwt() ->> 'sub', '')
+    when (select auth.jwt()) ->> 'iss' = 'https://securetoken.google.com/mad-auth-lab-03'
+      then nullif((select auth.jwt()) ->> 'sub', '')
     else null
   end;
 $$;
@@ -50,18 +51,18 @@ alter table public.audit_events enable row level security;
 drop policy if exists "audit: owner reads" on public.audit_events;
 create policy "audit: owner reads" on public.audit_events
   for select to anon, authenticated
-  using (owner_uid = public.firebase_uid());
+  using (owner_uid = (select public.firebase_uid()));
 
 drop policy if exists "audit: owner appends" on public.audit_events;
 create policy "audit: owner appends" on public.audit_events
   for insert to anon, authenticated
-  with check (owner_uid = public.firebase_uid());
+  with check (owner_uid = (select public.firebase_uid()));
 
 -- Only used by in-app account deletion. No UPDATE policy: history is append-only.
 drop policy if exists "audit: owner erases account" on public.audit_events;
 create policy "audit: owner erases account" on public.audit_events
   for delete to anon, authenticated
-  using (owner_uid = public.firebase_uid());
+  using (owner_uid = (select public.firebase_uid()));
 
 -- -----------------------------------------------------------------------------
 -- Reference data (maintained by admins with the service role)
@@ -132,14 +133,14 @@ on conflict (id) do nothing;
 drop policy if exists "docs: owner reads" on storage.objects;
 create policy "docs: owner reads" on storage.objects
   for select to anon, authenticated
-  using (bucket_id = 'trade-documents' and (storage.foldername(name))[1] = public.firebase_uid());
+  using (bucket_id = 'trade-documents' and (storage.foldername(name))[1] = (select public.firebase_uid()));
 
 drop policy if exists "docs: owner uploads" on storage.objects;
 create policy "docs: owner uploads" on storage.objects
   for insert to anon, authenticated
-  with check (bucket_id = 'trade-documents' and (storage.foldername(name))[1] = public.firebase_uid());
+  with check (bucket_id = 'trade-documents' and (storage.foldername(name))[1] = (select public.firebase_uid()));
 
 drop policy if exists "docs: owner deletes" on storage.objects;
 create policy "docs: owner deletes" on storage.objects
   for delete to anon, authenticated
-  using (bucket_id = 'trade-documents' and (storage.foldername(name))[1] = public.firebase_uid());
+  using (bucket_id = 'trade-documents' and (storage.foldername(name))[1] = (select public.firebase_uid()));

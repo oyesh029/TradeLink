@@ -4,6 +4,25 @@ rules_version = '2';
 // TradeLink - Cloud Firestore Security Rules (COMSATS MAD Lab Assignment 4)
 // =============================================================================
 //
+// RBAC Security Model (Privilege-Escalation-Proof)
+// ------------------------------------------------
+// - Authority Source: Role checks rely EXCLUSIVELY on trusted Firebase Auth
+//   custom claims (`request.auth.token.role`), which can only be minted
+//   server-side via the Firebase Admin SDK (never by client writes).
+// - Display Persona vs. Privilege: `/users/{userId}.role` is strictly a
+//   client-facing display persona (immutable after creation) and is NEVER
+//   read or trusted by any authorization helper (`hasRole`, `isAdmin`,
+//   `hasAnyRole`). Writing `role: 'admin'` on a user profile grants ZERO
+//   elevated Firestore permissions.
+// - Helper Contract:
+//     * `hasRole(role)`      -> authenticated & custom claim role == role
+//     * `isAdmin()`          -> authenticated & custom claim role == 'admin'
+//     * `hasAnyRole(roles)`  -> authenticated & custom claim role in roles
+// - Least Privilege: All existing user, client, supplier, task, and trade
+//   workspace collections remain strictly owner-only for reads and writes.
+//   Admins receive read-only oversight ONLY on `/users/{userId}/audit_events`
+//   and exclusive write access on shared `/reference_config/{docId}`.
+//
 // Assumed Data Model
 // ------------------
 // 1. Collection: /users/{userId}
@@ -76,6 +95,30 @@ rules_version = '2';
 //      - syncedAt: timestamp (== request.time, server clock)
 //      - sortKey:  int (optional; list ordering)
 //    and hold at most 40 top-level fields.
+//
+// 6. Subcollection: /users/{userId}/audit_events/{eventId}
+//    Document ID: Auto-generated event ID
+//    Access: Owner OR custom-claim admin read; owner-only create & delete
+//            (account deletion); updates strictly denied (append-only trail).
+//            Admins have read-only oversight and cannot alter/delete records.
+//    Fields (no extraneous fields permitted):
+//      - ownerUid:   string (required, == userId)
+//      - action:     string (required, 1..80 chars)
+//      - collection: string (required, 1..60 chars)
+//      - recordId:   string | null (optional, 1..128 chars when string)
+//      - payload:    map (optional, <= 20 top-level keys)
+//      - createdAt:  timestamp (required, == request.time)
+//
+// 7. Collection: /reference_config/{docId}
+//    Document ID: Config key (e.g., feature flags, FX rates, HS metadata)
+//    Access: Any authenticated user read; custom-claim admin-only write
+//            (create, update, delete). Must contain ONLY non-sensitive
+//            shared reference data (NEVER PII or secrets).
+//    Fields (flexible metadata map; bounded to avoid DoS payloads):
+//      - 1..40 top-level keys
+//      - description: string (optional, 0..300 chars)
+//      - updatedAt:   timestamp (optional)
+//      - updatedBy:   string (optional, 1..128 chars)
 // =============================================================================
 
 service cloud.firestore {
@@ -93,6 +136,30 @@ service cloud.firestore {
     // Verify the authenticated user owns the path scoped by {userId}.
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check whether the authenticated user holds a specific role via trusted
+    // Firebase Auth custom claims (`request.auth.token.role`).
+    // NOTE: Never trusts client-writable `/users/{userId}.role`.
+    function hasRole(role) {
+      return isAuthenticated()
+        && ('role' in request.auth.token)
+        && request.auth.token.role is string
+        && request.auth.token.role == role;
+    }
+
+    // Check whether the authenticated user holds the 'admin' custom claim.
+    function isAdmin() {
+      return isAuthenticated() && hasRole('admin');
+    }
+
+    // Check whether the authenticated user holds any role in `roles` via
+    // trusted Firebase Auth custom claims (`request.auth.token.role`).
+    function hasAnyRole(roles) {
+      return isAuthenticated()
+        && ('role' in request.auth.token)
+        && request.auth.token.role is string
+        && request.auth.token.role in roles;
     }
 
     // Check that a string value meets minimum and maximum length bounds.
@@ -271,6 +338,42 @@ service cloud.firestore {
         && (!('sortKey' in data) || data.sortKey is int);
     }
 
+    // Validate /users/{userId}/audit_events/{eventId} (append-only trail).
+    function isValidAuditEvent(data, userId) {
+      let allowedFields = [
+        'ownerUid',
+        'action',
+        'collection',
+        'recordId',
+        'payload',
+        'createdAt'
+      ];
+      let requiredFields = ['ownerUid', 'action', 'collection', 'createdAt'];
+
+      return data.keys().hasOnly(allowedFields)
+        && data.keys().hasAll(requiredFields)
+        && data.ownerUid is string
+        && data.ownerUid == userId
+        && isValidString(data.action, 1, 80)
+        && isValidString(data.collection, 1, 60)
+        && (!('recordId' in data)
+          || data.recordId == null
+          || isValidString(data.recordId, 1, 128))
+        && (!('payload' in data)
+          || (data.payload is map && data.payload.keys().size() <= 20))
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    // Validate /reference_config/{docId} metadata bounds (admin-only writes).
+    function isValidReferenceConfig(data) {
+      return data.keys().size() > 0
+        && data.keys().size() <= 40
+        && (!('description' in data) || isValidString(data.description, 0, 300))
+        && (!('updatedAt' in data) || data.updatedAt is timestamp)
+        && (!('updatedBy' in data) || isValidString(data.updatedBy, 1, 128));
+    }
+
     // =========================================================================
     // Collection Rules
     // =========================================================================
@@ -330,6 +433,16 @@ service cloud.firestore {
         allow delete: if isOwner(userId);
       }
 
+      // Per-user Audit Events (owner or custom-claim admin read-only oversight;
+      // owner-only append-only creates and account-deletion deletes; immutable).
+      match /audit_events/{eventId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId)
+          && isValidAuditEvent(request.resource.data, userId);
+        allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+
       // Live trade workspace (one collection per module).
       match /{collection}/{docId} {
         allow read, delete: if isOwner(userId) && isWorkspaceCollection(collection);
@@ -337,6 +450,15 @@ service cloud.firestore {
           && isWorkspaceCollection(collection)
           && isValidWorkspaceDoc(request.resource.data, userId);
       }
+    }
+
+    // Shared non-sensitive reference configuration (feature flags, FX/HS metadata).
+    // Read-only for authenticated clients; writable only by custom-claim admins.
+    match /reference_config/{docId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin()
+        && isValidReferenceConfig(request.resource.data);
+      allow delete: if isAdmin();
     }
 
     // =========================================================================

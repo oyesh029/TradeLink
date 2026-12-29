@@ -4,6 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../config/app_config.dart';
+import '../../core/api/pagination.dart';
+import '../../core/api/resilient_api_client.dart';
+import '../../core/performance/response_cache.dart';
+import '../../core/security/security_service.dart';
 import '../../models/trade_codecs.dart';
 import '../../models/trade_models.dart';
 import '../firebase_auth_service.dart';
@@ -25,8 +29,25 @@ class SupabaseBackend extends ChangeNotifier {
   bool _ready = false;
   String? lastError;
 
+  final TtlCache<String, List<CurrencyRateModel>> _fxCache =
+      TtlCache(maxEntries: 8, defaultTtl: const Duration(minutes: 5));
+  final TtlCache<String, List<HsCodeModel>> _hsCache =
+      TtlCache(maxEntries: 64, defaultTtl: const Duration(minutes: 15));
+  final ResilientApiClient _apiClient = ResilientApiClient(
+    name: 'supabase',
+    defaultTimeout: const Duration(seconds: 8),
+    uploadTimeout: const Duration(seconds: 30),
+  );
+
   bool get isReady => _ready;
   bool get isConfigured => AppConfig.supabaseConfigured;
+  ResilientApiClient get apiClient => _apiClient;
+  double get fxCacheHitRatio => _fxCache.hitRatio;
+
+  void clearCaches() {
+    _fxCache.clear();
+    _hsCache.clear();
+  }
 
   SupabaseClient get _client => Supabase.instance.client;
 
@@ -81,18 +102,43 @@ class SupabaseBackend extends ChangeNotifier {
 
   /// Most recent audit events of the signed-in user (newest first).
   Future<List<Json>> recentEvents({int limit = 30}) async {
+    final page = await recentEventsPaginated(PageRequest(pageSize: limit.clamp(1, 200)));
+    return page.items;
+  }
+
+  /// Paginated audit events using PostgREST range bounds + exact count.
+  Future<PageResult<Json>> recentEventsPaginated(PageRequest request) async {
     _requireReady();
-    final rows = await _client
-        .from('audit_events')
-        .select('action, collection, record_id, created_at')
-        .order('created_at', ascending: false)
-        .limit(limit);
-    return List<Json>.from(rows);
+    return _apiClient.execute(
+      operation: 'recentEventsPaginated',
+      call: (_) async {
+        final from = request.offset;
+        final to = from + request.pageSize - 1;
+        final rows = await _client
+            .from('audit_events')
+            .select('id, action, collection, record_id, created_at')
+            .order('created_at', ascending: false)
+            .range(from, to);
+        final items = List<Json>.from(rows);
+        return PageResult<Json>(
+          items: items,
+          hasMore: items.length == request.pageSize,
+          nextCursor: items.length == request.pageSize ? '${from + items.length}' : null,
+          offset: from,
+          pageSize: request.pageSize,
+        );
+      },
+    );
   }
 
   // ---------------------------------------------------------------------------
   // Document storage
   // ---------------------------------------------------------------------------
+
+  static const int maxDocumentBytes = 10 * 1024 * 1024;
+  static const Set<String> allowedDocumentExtensions = {
+    'pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx', 'xls', 'xlsx',
+  };
 
   /// Uploads [bytes] to `trade-documents/{uid}/...` and returns the object path.
   Future<String> uploadDocument({
@@ -101,34 +147,68 @@ class SupabaseBackend extends ChangeNotifier {
     required Uint8List bytes,
   }) async {
     _requireReady();
-    final safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    if (!SecurityService.isSafePathSegment(ownerUid)) {
+      throw const SupabaseUnavailable('Invalid user storage path.');
+    }
+    if (bytes.isEmpty || bytes.length > maxDocumentBytes) {
+      throw const SupabaseUnavailable('Document must be between 1 byte and 10 MB.');
+    }
+    final baseName = fileName.split(RegExp(r'[/\\]')).last;
+    final ext = baseName.contains('.') ? baseName.split('.').last.toLowerCase() : '';
+    if (!allowedDocumentExtensions.contains(ext)) {
+      throw const SupabaseUnavailable(
+        'Unsupported file type. Allowed: PDF, PNG, JPG, DOC, DOCX, XLS, XLSX.',
+      );
+    }
+    if (!SecurityService.matchesFileMagicBytes(ext, bytes)) {
+      throw const SupabaseUnavailable(
+        'File contents do not match the declared file type.',
+      );
+    }
+    final safe = baseName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
     final path = '$ownerUid/${DateTime.now().millisecondsSinceEpoch}_$safe';
     await _client.storage.from(AppConfig.documentsBucket).uploadBinary(
           path,
           bytes,
-          fileOptions: FileOptions(contentType: contentTypeFor(fileName), upsert: false),
+          fileOptions: FileOptions(contentType: contentTypeFor(baseName), upsert: false),
         );
     return path;
   }
 
-  /// Short-lived (10 min) signed link for viewing a private document.
+  /// Short-lived (10 min) signed HTTPS link for viewing a private document.
   Future<String> signedUrl(String path) async {
     _requireReady();
-    return _client.storage.from(AppConfig.documentsBucket).createSignedUrl(path, 600);
+    if (!SecurityService.isSafeStorageObjectPath(path)) {
+      throw const SupabaseUnavailable('Invalid document path.');
+    }
+    final url = await _client.storage.from(AppConfig.documentsBucket).createSignedUrl(path, 600);
+    if (!SecurityService.isSafeHttpsUrl(url)) {
+      throw const SupabaseUnavailable('Refused non-HTTPS document link.');
+    }
+    return url;
   }
 
   Future<void> deleteDocumentFile(String path) async {
-    if (!_ready) return;
+    if (!_ready || !SecurityService.isSafeStorageObjectPath(path)) return;
     await _client.storage.from(AppConfig.documentsBucket).remove([path]);
   }
 
   /// Deletes every stored file and audit event of [ownerUid] (account deletion).
   Future<void> deleteUserData(String ownerUid) async {
     if (!_ready) return;
+    if (!SecurityService.isSafePathSegment(ownerUid)) {
+      throw const SupabaseUnavailable('Invalid user storage path.');
+    }
     final bucket = _client.storage.from(AppConfig.documentsBucket);
     final files = await bucket.list(path: ownerUid);
     if (files.isNotEmpty) {
-      await bucket.remove([for (final f in files) '$ownerUid/${f.name}']);
+      final safePaths = [
+        for (final f in files)
+          if (SecurityService.isSafePathSegment(f.name)) '$ownerUid/${f.name}',
+      ];
+      if (safePaths.isNotEmpty) {
+        await bucket.remove(safePaths);
+      }
     }
     await _client.from('audit_events').delete().eq('owner_uid', ownerUid);
   }
@@ -139,6 +219,7 @@ class SupabaseBackend extends ChangeNotifier {
       'pdf' => 'application/pdf',
       'png' => 'image/png',
       'jpg' || 'jpeg' => 'image/jpeg',
+      'webp' => 'image/webp',
       'doc' => 'application/msword',
       'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'xls' => 'application/vnd.ms-excel',
@@ -151,30 +232,88 @@ class SupabaseBackend extends ChangeNotifier {
   // Reference data
   // ---------------------------------------------------------------------------
 
-  Future<List<CurrencyRateModel>> fetchFxRates() async {
+  Future<List<CurrencyRateModel>> fetchFxRates({bool forceRefresh = false}) async {
     _requireReady();
-    final rows = await _client.from('fx_rates').select().order('code');
-    return [
-      for (final r in rows)
-        CurrencyRateModel(
-          code: '${r['code']}',
-          name: '${r['name']}',
-          rateToUsd: (r['rate_to_usd'] as num).toDouble(),
-          dailyChangePct: (r['daily_change_pct'] as num? ?? 0).toDouble(),
-          sparkline: [for (final v in (r['sparkline'] as List? ?? const [])) (v as num).toDouble()],
-        ),
-    ];
+    if (forceRefresh) _fxCache.invalidate('all');
+    return _fxCache.getOrLoad(
+      'all',
+      () => _apiClient.execute(
+        operation: 'fetchFxRates',
+        call: (_) async {
+          final rows = await _client.from('fx_rates').select().order('code');
+          return [
+            for (final r in rows)
+              CurrencyRateModel(
+                code: '${r['code']}',
+                name: '${r['name']}',
+                rateToUsd: (r['rate_to_usd'] as num).toDouble(),
+                dailyChangePct: (r['daily_change_pct'] as num? ?? 0).toDouble(),
+                sparkline: [
+                  for (final v in (r['sparkline'] as List? ?? const []))
+                    (v as num).toDouble(),
+                ],
+              ),
+          ];
+        },
+      ),
+    );
+  }
+
+  /// Strict sanitizer preventing PostgREST filter/SQL metacharacter injection.
+  static String sanitizeSearchQuery(String raw) {
+    final cleaned = raw.trim().replaceAll(RegExp(r'[^A-Za-z0-9.\s-]'), '');
+    return cleaned.length > 64 ? cleaned.substring(0, 64) : cleaned;
   }
 
   Future<List<HsCodeModel>> searchHsCodes(String query) async {
+    final page = await searchHsCodesPaginated(query, const PageRequest(pageSize: 25));
+    return page.items;
+  }
+
+  Future<PageResult<HsCodeModel>> searchHsCodesPaginated(
+    String query,
+    PageRequest request,
+  ) async {
     _requireReady();
-    final q = query.trim().replaceAll(RegExp(r'[%,()]'), '');
-    var request = _client.from('hs_codes').select();
-    if (q.isNotEmpty) {
-      request = request.or('hs_code.ilike.$q%,description.ilike.%$q%');
+    final q = sanitizeSearchQuery(query);
+    final cacheKey = '$q|${request.offset}|${request.pageSize}';
+    final cached = _hsCache.get(cacheKey);
+    if (cached != null) {
+      return PageResult<HsCodeModel>(
+        items: cached,
+        hasMore: cached.length == request.pageSize,
+        nextCursor: cached.length == request.pageSize
+            ? '${request.offset + cached.length}'
+            : null,
+        offset: request.offset,
+        pageSize: request.pageSize,
+      );
     }
-    final rows = await request.order('hs_code').limit(25);
-    return [for (final r in rows) hsFromRow(r)];
+
+    final items = await _apiClient.execute(
+      operation: 'searchHsCodes',
+      call: (_) async {
+        var req = _client.from('hs_codes').select();
+        if (q.isNotEmpty) {
+          req = req.or('hs_code.ilike.$q%,description.ilike.%$q%');
+        }
+        final rows = await req
+            .order('hs_code')
+            .range(request.offset, request.offset + request.pageSize - 1);
+        return [for (final r in rows) hsFromRow(r)];
+      },
+    );
+
+    _hsCache.set(cacheKey, items);
+    return PageResult<HsCodeModel>(
+      items: items,
+      hasMore: items.length == request.pageSize,
+      nextCursor: items.length == request.pageSize
+          ? '${request.offset + items.length}'
+          : null,
+      offset: request.offset,
+      pageSize: request.pageSize,
+    );
   }
 
   static HsCodeModel hsFromRow(Map<String, dynamic> r) => HsCodeModel(

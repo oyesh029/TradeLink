@@ -1,0 +1,42 @@
+name: CI / Deploy with Auto Rollback (Flutter & Dart)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Flutter pub get & static analysis
+        run: |
+          flutter pub get
+          flutter analyze
+      - name: Flutter & pure-Dart server tests
+        run: flutter test
+
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Deploy with pure-Dart health & p95 SLO rollback verifier
+        if: env.HEALTH_URL != ''
+        env:
+          HEALTH_URL: ${{ secrets.API_HEALTH_URL }}
+          MAX_P95_MS: "500"
+          K8S_DEPLOYMENT: tradelink-api
+        run: dart run tool/deploy_with_rollback.dart "ghcr.io/${{ github.repository }}/api-gateway:${{ github.sha }}"

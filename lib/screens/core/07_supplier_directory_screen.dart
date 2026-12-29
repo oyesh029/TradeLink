@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../../core/performance/debouncer.dart';
 import '../../models/firestore_records.dart';
 import '../../services/trade_repositories.dart';
 import '../../services/user_collection_repository.dart';
 import '../../state/trade_state.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/cloud/device_mode_notice.dart';
 import '../../widgets/glass/glass.dart';
+import '../../widgets/glass/skeleton_loader.dart';
+import '../../widgets/layout/responsive_layout.dart';
 
 /// Module 07: Supplier directory, stored per user in Cloud Firestore
 /// (`users/{uid}/suppliers`) with an offline in-memory fallback.
@@ -20,6 +24,7 @@ class SupplierDirectoryScreen extends StatefulWidget {
 }
 
 class _SupplierDirectoryScreenState extends State<SupplierDirectoryScreen> {
+  final _debouncer = Debouncer(delay: const Duration(milliseconds: 220));
   String _category = 'All';
   String _query = '';
   late final UserCollectionRepository<SupplierRecord> _repo =
@@ -28,14 +33,34 @@ class _SupplierDirectoryScreenState extends State<SupplierDirectoryScreen> {
   Stream<List<SupplierRecord>>? _stream;
 
   @override
+  void dispose() {
+    _debouncer.dispose();
+    super.dispose();
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_stream != null) return;
     final repo = _repo;
+    final samples = TradeStateInherited.of(context).suppliers.map(SupplierRecord.fromModel);
     if (repo is LocalUserCollection<SupplierRecord>) {
-      repo.seedIfEmpty(_uid, TradeStateInherited.of(context).suppliers.map(SupplierRecord.fromModel));
+      repo.seedIfEmpty(_uid, samples);
+    } else if (repo is FallbackUserCollection<SupplierRecord>) {
+      repo.fallback.seedIfEmpty(_uid, samples);
     }
-    _stream = _uid.isEmpty ? null : repo.watch(_uid);
+    _stream = repo.watch(_uid);
+  }
+
+  /// Set when the cloud may hand over to this device.
+  FallbackUserCollection<SupplierRecord>? get _fallback {
+    final repo = _repo;
+    return repo is FallbackUserCollection<SupplierRecord> ? repo : null;
+  }
+
+  void _retryCloud() {
+    _fallback?.retryCloud();
+    setState(() => _stream = _repo.watch(_uid));
   }
 
   Future<void> _run(Future<void> Function() action, String success) async {
@@ -101,18 +126,16 @@ class _SupplierDirectoryScreenState extends State<SupplierDirectoryScreen> {
     return GlassScaffold(
       title: 'Suppliers',
       actions: [
-        GlassIconButton(icon: Icons.add_rounded, tooltip: 'Add supplier', onPressed: _uid.isEmpty ? null : _openForm),
+        GlassIconButton(icon: Icons.add_rounded, tooltip: 'Add supplier', onPressed: _openForm),
       ],
-      body: _stream == null
-          ? const EmptyState(icon: Icons.lock_outline_rounded, message: 'Sign in to manage your suppliers')
-          : StreamBuilder<List<SupplierRecord>>(
+      body: StreamBuilder<List<SupplierRecord>>(
               stream: _stream,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
                   return EmptyState(icon: Icons.cloud_off_rounded, message: '${snapshot.error}');
                 }
                 if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator(strokeWidth: 2.4));
+                  return const SkeletonList(itemCount: 5, tileHeight: 68);
                 }
                 final all = snapshot.data!;
                 final q = _query.toLowerCase();
@@ -125,50 +148,82 @@ class _SupplierDirectoryScreenState extends State<SupplierDirectoryScreen> {
                       s.mainProducts.toLowerCase().contains(q);
                 }).toList();
 
-                return ListView(
-                  padding: Glass.pagePadding,
-                  children: [
-                    TextField(
-                      onChanged: (v) => setState(() => _query = v),
-                      decoration: const InputDecoration(
-                        hintText: 'Search suppliers',
-                        prefixIcon: Icon(Icons.search_rounded, size: 20),
+                return AdaptiveContentFrame(
+                  maxWidth: 960,
+                  child: ListView(
+                    padding: Glass.pagePadding,
+                    children: [
+                      DeviceModeNotice(
+                        reason: _fallback?.offlineReason,
+                        onRetry: _uid == localUserId ? null : _retryCloud,
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    PillTabs(
-                      options: const ['All', ...SupplierRecord.categories],
-                      selected: _category,
-                      onChanged: (v) => setState(() => _category = v),
-                    ),
-                    const SizedBox(height: 16),
-                    if (all.isEmpty) ...[
-                      const EmptyState(icon: Icons.factory_outlined, message: 'No suppliers yet'),
-                      GlassButton(label: 'Add sample suppliers', secondary: true, onPressed: _importSamples),
-                    ] else if (list.isEmpty)
-                      const EmptyState(icon: Icons.search_off_rounded, message: 'No matches')
-                    else
-                      for (final s in list)
-                        GlassTile(
-                          key: ValueKey(s.id),
-                          icon: Icons.factory_outlined,
-                          title: s.companyName,
-                          subtitle: '${s.city}, ${s.country} · ${s.category}',
-                          color: s.badge == 'GOLD' ? AppColors.gold : null,
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.star_rounded, size: 16, color: AppColors.gold),
-                              const SizedBox(width: 2),
-                              Text(
-                                s.rating.toStringAsFixed(1),
-                                style: TextStyle(fontSize: 13, color: Glass.muted(context)),
-                              ),
-                            ],
-                          ),
-                          onTap: () => _openDetails(s),
+                      TextField(
+                        onChanged: (v) {
+                          if (v.isEmpty) {
+                            _debouncer.cancel();
+                            setState(() => _query = '');
+                          } else {
+                            _debouncer.run(() {
+                              if (mounted) setState(() => _query = v);
+                            });
+                          }
+                        },
+                        decoration: const InputDecoration(
+                          hintText: 'Search suppliers',
+                          prefixIcon: Icon(Icons.search_rounded, size: 20),
                         ),
-                  ],
+                      ),
+                      const SizedBox(height: 12),
+                      PillTabs(
+                        options: const ['All', ...SupplierRecord.categories],
+                        selected: _category,
+                        onChanged: (v) => setState(() => _category = v),
+                      ),
+                      const SizedBox(height: 16),
+                      if (all.isEmpty) ...[
+                        EmptyState(
+                          icon: Icons.factory_outlined,
+                          title: 'No suppliers yet',
+                          message: 'Add your first verified manufacturer or export partner.',
+                          actionLabel: 'Add supplier',
+                          onAction: _openForm,
+                        ),
+                        GlassButton(label: 'Add sample suppliers', secondary: true, onPressed: _importSamples),
+                      ] else if (list.isEmpty)
+                        const EmptyState(icon: Icons.search_off_rounded, message: 'No matches')
+                      else
+                        for (final s in list)
+                          GlassTile(
+                            key: ValueKey(s.id),
+                            icon: Icons.factory_outlined,
+                            title: s.companyName,
+                            subtitle: '${s.city}, ${s.country} · ${s.category}',
+                            color: s.badge == 'GOLD' ? AppColors.gold : null,
+                            trailing: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                if (s.badge == 'GOLD') ...[
+                                  const StatusPill('GOLD', color: AppColors.gold),
+                                  const SizedBox(height: 3),
+                                ],
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.star_rounded, size: 15, color: AppColors.gold),
+                                    const SizedBox(width: 2),
+                                    Text(
+                                      s.rating.toStringAsFixed(1),
+                                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Glass.muted(context)),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                            onTap: () => _openDetails(s),
+                          ),
+                    ],
+                  ),
                 );
               },
             ),

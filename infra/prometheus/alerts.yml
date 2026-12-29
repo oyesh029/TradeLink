@@ -1,0 +1,29 @@
+groups:
+  - name: tradelink_slo_alerts
+    rules:
+      - alert: TradeLinkHighP95LatencyWarning
+        expr: tradelink_http_request_duration_ms{quantile="0.95"} > 500
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TradeLink p95 latency above 500ms SLO"
+          description: "Observed p95 latency is {{ $value }}ms for over 3 minutes."
+
+      - alert: TradeLinkHighP95LatencyCritical
+        expr: tradelink_http_request_duration_ms{quantile="0.95"} > 1000
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "TradeLink p95 latency above 1000ms (rollback candidate)"
+          description: "Observed p95 latency is {{ $value }}ms. Evaluate automated rollback."
+
+      - alert: TradeLinkHighErrorRate
+        expr: (rate(tradelink_http_errors_total[5m]) / clamp_min(rate(tradelink_http_requests_total[5m]), 0.001)) > 0.01
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "TradeLink 5xx error rate exceeds 1%"
+          description: "Error rate exceeded 1% over the last 5 minutes."

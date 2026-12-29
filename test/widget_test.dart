@@ -66,7 +66,7 @@ void main() {
     expect(find.text('Welcome Back'), findsOneWidget);
     expect(find.text('Importer (Buyer)'), findsOneWidget);
     expect(find.textContaining('Local Database:'), findsOneWidget);
-    expect(find.textContaining('03226808199'), findsWidgets);
+    expect(find.textContaining('03000000000'), findsWidgets);
     expect(find.byType(ThemeToggleButton), findsOneWidget);
 
     // 7. Test Theme Toggle on Sign In Credentials Screen
@@ -80,32 +80,32 @@ void main() {
 
     expect(db.isConnected, isTrue);
 
-    // 1. Test Agent authentication with universal credentials (03226808199 / awais2284$#@A)
+    // 1. Test Agent authentication with universal credentials (03000000000 / Demo@Pass#2026)
     final agent = await db.authenticateUser(
-      email: '03226808199',
-      password: 'awais2284\$#@A',
+      email: '03000000000',
+      password: 'Demo@Pass#2026',
       expectedRole: UserRole.agent,
     );
     expect(agent, isNotNull);
     expect(agent!.fullName, 'Awais Ahmad');
-    expect(agent.phone, '03226808199');
+    expect(agent.phone, '03000000000');
     expect(agent.role, UserRole.agent);
 
     // 2. Test Importer authentication with universal credentials
     final importer = await db.authenticateUser(
-      email: '03226808199',
-      password: 'awais2284\$#@A',
+      email: '03000000000',
+      password: 'Demo@Pass#2026',
       expectedRole: UserRole.importer,
     );
     expect(importer, isNotNull);
     expect(importer!.fullName, 'Ahmed Al Noor');
-    expect(importer.phone, '03226808199');
+    expect(importer.phone, '03000000000');
     expect(importer.role, UserRole.importer);
 
     // 3. Test Exporter authentication with universal credentials
     final exporter = await db.authenticateUser(
-      email: '03226808199',
-      password: 'awais2284\$#@A',
+      email: '03000000000',
+      password: 'Demo@Pass#2026',
       expectedRole: UserRole.exporter,
     );
     expect(exporter, isNotNull);
@@ -114,8 +114,8 @@ void main() {
 
     // 4. Test Administrator authentication with universal credentials
     final admin = await db.authenticateUser(
-      email: '03226808199',
-      password: 'awais2284\$#@A',
+      email: '03000000000',
+      password: 'Demo@Pass#2026',
       expectedRole: UserRole.admin,
     );
     expect(admin, isNotNull);
@@ -131,9 +131,9 @@ void main() {
     // 6. Test Credential Editing / Update in Database
     final updateResult = await db.updateUserCredentials(
       userId: 'usr-001',
-      newPhone: '03226808199',
+      newPhone: '03000000000',
       newEmail: 'awais@tradelink.pk',
-      newPassword: 'awais2284\$#@A',
+      newPassword: 'Demo@Pass#2026',
     );
     expect(updateResult, isTrue);
 
@@ -291,8 +291,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Verify Main Dashboard Tab renders
+    // Verify Main Dashboard Tab renders (scroll slightly on compact 800x600 test view)
     expect(find.byType(MainShell), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Quick Actions'),
+      180,
+      scrollable: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      ).first,
+    );
     expect(find.text('Quick Actions'), findsOneWidget);
 
     // Switch to Clients Tab (index 1)
@@ -345,7 +352,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify universal credentials are prefilled
-    expect(find.text('03226808199'), findsOneWidget);
+    expect(find.text('03000000000'), findsOneWidget);
 
     // Type non-existent credentials
     final emailField = find.byType(TextField).first;

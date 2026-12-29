@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../models/trade_models.dart';
 import '../../state/trade_state.dart';
 import '../../theme/app_colors.dart';
 import '../../services/trade_repositories.dart';
 import '../../config/app_config.dart';
+import '../../viewmodels/settings_view_model.dart';
+import '../../widgets/cloud/backend_server_card.dart';
 import '../../widgets/cloud/cloud_data_section.dart';
 import '../../widgets/glass/glass.dart';
-import '../../services/biometric_auth_service.dart';
-import '../../services/firebase_auth_service.dart';
-import '../../database/local_database_service.dart';
+import '../../services/api/tradelink_api_client.dart';
 import '../access/02_login_screen.dart';
+import '../logistics/logistics_story_screen.dart';
+import '../logistics/visual_showcase_studio_screen.dart';
+import 'ai_assistant_screen.dart';
+import 'storage_inspector_screen.dart';
 
 class SettingsProfileScreen extends StatefulWidget {
   const SettingsProfileScreen({super.key});
@@ -19,13 +24,21 @@ class SettingsProfileScreen extends StatefulWidget {
 }
 
 class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
+  final SettingsViewModel _vm = SettingsViewModel();
+
+  @override
+  void dispose() {
+    _vm.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final state = TradeStateInherited.of(context);
-      final bioEnabled = await LocalDatabaseService.instance.getBiometricPreference(state.currentUser.email);
+      final bioEnabled = await _vm.getBiometricPreference(state.currentUser.email);
       if (mounted && state.currentUser.faceIdLogin != bioEnabled) {
         setState(() {
           state.currentUser.faceIdLogin = bioEnabled;
@@ -65,7 +78,8 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
           ElevatedButton(
             onPressed: () async {
               Navigator.pop(ctx);
-              await FirebaseAuthService.instance.signOut();
+              await _vm.signOut();
+              TradeLinkApiClient.instance.clearSession();
               TradeRepositories.reset();
               if (!mounted) return;
               final state = TradeStateInherited.of(context);
@@ -107,14 +121,14 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
               child: const Icon(Icons.badge_rounded, color: AppColors.tradeTeal, size: 20),
             ),
             const SizedBox(width: 10),
-            Text(
+            Flexible(child: Text(
               'Edit Profile Info',
               style: TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.w800,
                 color: isDark ? Colors.white : AppColors.deepNavy,
               ),
-            ),
+            )),
           ],
         ),
         content: SingleChildScrollView(
@@ -197,6 +211,7 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
     final emailCtrl = TextEditingController(text: user.email);
     final passwordCtrl = TextEditingController();
     bool obscurePassword = true;
+    String? validationError;
     final isDark = state.isDarkMode;
 
     showDialog(
@@ -216,14 +231,14 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
                 child: const Icon(Icons.security_rounded, color: AppColors.tradeTeal, size: 20),
               ),
               const SizedBox(width: 10),
-              Text(
+              Flexible(child: Text(
                 'Update Login Credentials',
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w800,
                   color: isDark ? Colors.white : AppColors.deepNavy,
                 ),
-              ),
+              )),
             ],
           ),
           content: SingleChildScrollView(
@@ -244,7 +259,7 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
                   style: TextStyle(color: isDark ? Colors.white : AppColors.deepNavy),
                   decoration: const InputDecoration(
                     labelText: 'Username / Phone Number',
-                    hintText: 'e.g. 03226808199',
+                    hintText: 'e.g. 03000000000',
                     prefixIcon: Icon(Icons.phone_android_rounded),
                     border: OutlineInputBorder(),
                   ),
@@ -278,6 +293,17 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
                     border: const OutlineInputBorder(),
                   ),
                 ),
+                if (validationError != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    validationError!,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.alertRed,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -292,7 +318,13 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
                 final newEmail = emailCtrl.text.trim();
                 final newPassword = passwordCtrl.text.trim();
 
-                if (newPhone.isEmpty || newEmail.isEmpty || newPassword.isEmpty) {
+                final err = await _vm.validateAndSyncPasswordUpdate(
+                  newPhone: newPhone,
+                  newEmail: newEmail,
+                  newPassword: newPassword,
+                );
+                if (err != null) {
+                  setDlgState(() => validationError = err);
                   return;
                 }
 
@@ -340,7 +372,7 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
 
   Future<void> _toggleBiometrics(UserProfile user, bool enable) async {
     if (enable) {
-      final result = await BiometricAuthService.instance.enrollBiometricsForUser(user.email);
+      final result = await _vm.enrollBiometrics(user.email);
       setState(() => user.faceIdLogin = result.success);
       if (!mounted) return;
       showGlassToast(
@@ -349,7 +381,7 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
         error: !result.success,
       );
     } else {
-      await BiometricAuthService.instance.setBiometricEnabledForUser(user.email, false);
+      await _vm.disableBiometrics(user.email);
       setState(() => user.faceIdLogin = false);
       if (mounted) showGlassToast(context, 'Biometric sign-in disabled');
     }
@@ -385,12 +417,21 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
             onTap: () => _showEditProfileDialog(context, user, state),
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 28,
-                  backgroundColor: Glass.accent(context).withValues(alpha: 0.12),
-                  child: Text(
-                    initials.isEmpty ? '?' : initials,
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Glass.accent(context)),
+                Container(
+                  padding: const EdgeInsets.all(2.5),
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      colors: [AppColors.tradeTeal, AppColors.oceanBlue],
+                    ),
+                  ),
+                  child: CircleAvatar(
+                    radius: 27,
+                    backgroundColor: Glass.dark(context) ? const Color(0xFF0A1D3D) : Colors.white,
+                    child: Text(
+                      initials.isEmpty ? '?' : initials,
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Glass.accent(context)),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 16),
@@ -452,6 +493,7 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
                   title: const Text('Dark mode'),
                   value: user.darkMode,
                   onChanged: (v) {
+                    HapticFeedback.selectionClick();
                     setState(() => user.darkMode = v);
                     state.setDarkMode(v);
                   },
@@ -489,7 +531,45 @@ class _SettingsProfileScreenState extends State<SettingsProfileScreen> {
             ),
           ),
           const SizedBox(height: 10),
+          const BackendServerCard(),
+          const SizedBox(height: 10),
           const CloudDataSection(),
+          const SectionHeader('Explore'),
+          GlassCard(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.auto_awesome_rounded, color: AppColors.tradeTeal),
+                  title: const Text('TradeLink AI Copilot'),
+                  subtitle: const Text('Laws, HS codes, Incoterms & live deals'),
+                  trailing: chevron(),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AiAssistantScreen())),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.movie_filter_outlined, color: AppColors.oceanBlue),
+                  title: const Text('4-Act Trade Journey'),
+                  subtitle: const Text('Animated crane, truck, plane & vessel'),
+                  trailing: chevron(),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LogisticsStoryScreen())),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.blur_on_rounded, color: AppColors.gold),
+                  title: const Text('Render Studio'),
+                  subtitle: const Text('PBR, HDRI, fog, particles & grading'),
+                  trailing: chevron(),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VisualShowcaseStudioScreen())),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.storage_rounded, color: AppColors.successGreen),
+                  title: const Text('Storage & Database Inspector'),
+                  subtitle: const Text('Live SQLite, Dart server, Firestore & Supabase map'),
+                  trailing: chevron(),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StorageInspectorScreen())),
+                ),
+              ],
+            ),
+          ),
           const SectionHeader('Support'),
           GlassCard(
             padding: const EdgeInsets.symmetric(vertical: 4),

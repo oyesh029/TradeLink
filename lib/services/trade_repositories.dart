@@ -3,8 +3,8 @@ import 'firebase_auth_service.dart';
 import 'user_collection_repository.dart';
 
 /// Central access point for the per-user collections. Uses Cloud Firestore
-/// when Firebase is initialised, otherwise an in-memory store so the app
-/// keeps working offline. Tests can swap either repository.
+/// when Firebase is initialised (falling back to the device when the cloud
+/// refuses or is unreachable), otherwise an in-memory store. Tests can swap either repository.
 class TradeRepositories {
   TradeRepositories._();
 
@@ -14,20 +14,23 @@ class TradeRepositories {
   static bool get _cloud => FirebaseAuthService.instance.isFirebaseReady;
 
   static UserCollectionRepository<SupplierRecord> get suppliers => _suppliers ??= _cloud
-      ? FirestoreUserCollection<SupplierRecord>(
-          collection: 'suppliers',
-          fromFirestore: SupplierRecord.fromFirestore,
+      ? FallbackUserCollection<SupplierRecord>(
+          primary: FirestoreUserCollection<SupplierRecord>(
+            collection: 'suppliers',
+            fromFirestore: SupplierRecord.fromFirestore,
+          ),
+          fallback: LocalUserCollection<SupplierRecord>(fromFirestore: SupplierRecord.fromFirestore, storageKey: 'suppliers'),
         )
-      : LocalUserCollection<SupplierRecord>(fromFirestore: SupplierRecord.fromFirestore);
+      : LocalUserCollection<SupplierRecord>(fromFirestore: SupplierRecord.fromFirestore, storageKey: 'suppliers');
 
   static set suppliers(UserCollectionRepository<SupplierRecord> repo) => _suppliers = repo;
 
   static UserCollectionRepository<TaskRecord> get tasks => _tasks ??= _cloud
-      ? FirestoreUserCollection<TaskRecord>(
-          collection: 'tasks',
-          fromFirestore: TaskRecord.fromFirestore,
+      ? FallbackUserCollection<TaskRecord>(
+          primary: FirestoreUserCollection<TaskRecord>(collection: 'tasks', fromFirestore: TaskRecord.fromFirestore),
+          fallback: LocalUserCollection<TaskRecord>(fromFirestore: TaskRecord.fromFirestore, storageKey: 'tasks'),
         )
-      : LocalUserCollection<TaskRecord>(fromFirestore: TaskRecord.fromFirestore);
+      : LocalUserCollection<TaskRecord>(fromFirestore: TaskRecord.fromFirestore, storageKey: 'tasks');
 
   static set tasks(UserCollectionRepository<TaskRecord> repo) => _tasks = repo;
 

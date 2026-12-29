@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/app_config.dart';
+import '../../core/security/security_service.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/glass/glass.dart';
 
@@ -173,6 +174,10 @@ class PrivacyPolicyScreen extends StatelessWidget {
 
   static Future<void> _launch(BuildContext context, Uri uri) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    if (!SecurityService.isSafeHttpsUrl(uri.toString())) {
+      messenger?.showSnackBar(const SnackBar(content: Text('Blocked unsafe non-HTTPS link.')));
+      return;
+    }
     final opened = await launchUrl(uri, mode: LaunchMode.externalApplication).catchError((_) => false);
     if (!opened) {
       messenger?.showSnackBar(const SnackBar(content: Text('Could not open the link on this device.')));

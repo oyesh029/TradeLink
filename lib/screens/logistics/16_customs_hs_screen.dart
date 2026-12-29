@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../core/performance/debouncer.dart';
 import '../../models/trade_models.dart';
-import '../../services/supabase/supabase_backend.dart';
 import '../../state/trade_state.dart';
+import '../../viewmodels/customs_hs_view_model.dart';
 import '../../widgets/glass/glass.dart';
+import '../../widgets/glass/skeleton_loader.dart';
 
 /// Module 16: HS classification, a duty estimate and the clearance checklist.
 class CustomsHsScreen extends StatefulWidget {
@@ -107,9 +109,18 @@ class _HsSearch extends StatefulWidget {
 }
 
 class _HsSearchState extends State<_HsSearch> {
+  final _debouncer = Debouncer(delay: const Duration(milliseconds: 280));
+  final CustomsHsViewModel _vm = CustomsHsViewModel();
   List<HsCodeModel> _results = const [];
   bool _loading = false;
   int _query = 0;
+
+  @override
+  void dispose() {
+    _vm.dispose();
+    _debouncer.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -120,17 +131,11 @@ class _HsSearchState extends State<_HsSearch> {
   Future<void> _search(String text) async {
     final ticket = ++_query;
     final state = TradeStateInherited.of(context);
-    if (!SupabaseBackend.instance.isReady) {
-      setState(() => _results = state.searchLocalHsCodes(text));
-      return;
-    }
     setState(() => _loading = true);
-    List<HsCodeModel> results;
-    try {
-      results = await SupabaseBackend.instance.searchHsCodes(text);
-    } catch (_) {
-      results = state.searchLocalHsCodes(text);
-    }
+    final results = await _vm.search(
+      text,
+      localFallback: state.searchLocalHsCodes,
+    );
     if (!mounted || ticket != _query) return;
     setState(() {
       _results = results;
@@ -149,26 +154,29 @@ class _HsSearchState extends State<_HsSearch> {
             hintText: 'Code or product, e.g. 8517 or rice',
             prefixIcon: Icon(Icons.search_rounded),
           ),
-          onChanged: _search,
+          onChanged: (v) => _debouncer.run(() {
+            if (mounted) _search(v);
+          }),
         ),
         const SizedBox(height: 12),
-        if (_loading) const LinearProgressIndicator(minHeight: 2),
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 360),
-          child: _results.isEmpty
-              ? const EmptyState(icon: Icons.search_off_rounded, message: 'No matching HS codes')
-              : ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final h in _results)
-                      GlassTile(
-                        icon: Icons.qr_code_2_rounded,
-                        title: h.hsCode,
-                        subtitle: '${h.description} · ${h.totalDutyPct.toStringAsFixed(1)}% total',
-                        onTap: () => widget.onSelected(h),
-                      ),
-                  ],
-                ),
+          child: _loading
+              ? const SkeletonList(itemCount: 4, padding: EdgeInsets.zero, tileHeight: 62)
+              : _results.isEmpty
+                  ? const EmptyState(icon: Icons.search_off_rounded, message: 'No matching HS codes')
+                  : ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final h in _results)
+                          GlassTile(
+                            icon: Icons.qr_code_2_rounded,
+                            title: h.hsCode,
+                            subtitle: '${h.description} · ${h.totalDutyPct.toStringAsFixed(1)}% total',
+                            onTap: () => widget.onSelected(h),
+                          ),
+                      ],
+                    ),
         ),
       ],
     );

@@ -27,7 +27,11 @@ class AppConfig {
   /// Support e-mail shown in Help & in the store listing.
   static const supportEmail = String.fromEnvironment('SUPPORT_EMAIL');
 
-  static bool get supabaseConfigured => supabaseUrl.isNotEmpty && supabasePublishableKey.isNotEmpty;
+  static bool get supabaseConfigured =>
+      supabaseUrl.isNotEmpty &&
+      supabasePublishableKey.isNotEmpty &&
+      !supabaseUrl.contains('YOUR-PROJECT-REF') &&
+      supabasePublishableKey != 'sb_publishable_or_anon_key';
 
   static const bool isProduction = environment == 'production';
 
@@ -37,8 +41,9 @@ class AppConfig {
 }
 
 /// Credentials of the offline demo accounts (development & classroom builds only).
+/// Override locally with `--dart-define=DEMO_PHONE=... --dart-define=DEMO_PASSWORD=...`.
 class DemoAccounts {
   DemoAccounts._();
-  static const phone = '03226808199';
-  static const password = 'awais2284\$#@A';
+  static const phone = String.fromEnvironment('DEMO_PHONE', defaultValue: '03000000000');
+  static const password = String.fromEnvironment('DEMO_PASSWORD', defaultValue: 'Demo@Pass#2026');
 }

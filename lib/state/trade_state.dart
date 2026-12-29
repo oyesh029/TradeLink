@@ -12,7 +12,7 @@ class TradeState extends ChangeNotifier {
     fullName: 'Awais Ahmad',
     email: 'awais@tradelink.pk',
     companyName: 'Noor Trader',
-    phone: '03226808199',
+    phone: '03000000000',
     role: UserRole.agent,
     accountTier: 'Premium Agent',
   );
@@ -51,6 +51,19 @@ class TradeState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Built-in seeded demo accounts that retain the showcase trade dataset.
+  /// Any newly registered or external account starts with a clean zero workspace
+  /// and only displays its own real saved/cloud records.
+  static const Set<String> demoAccountIds = {
+    'usr-000',
+    'usr-001',
+    'usr-002',
+    'usr-003',
+  };
+
+  static bool isDemoAccount(UserProfile user) =>
+      demoAccountIds.contains(user.userId);
+
   Future<bool> authenticateWithLocalDb({
     required String email,
     required String password,
@@ -62,21 +75,78 @@ class TradeState extends ChangeNotifier {
       expectedRole: role,
     );
     if (profile != null) {
-      currentUser = profile;
-      isAuthenticated = true;
-      notifyListeners();
+      setCurrentUser(profile);
       return true;
     }
     return false;
   }
 
+  /// Per-user local workspace snapshots so logging out and back into an
+  /// already-existing account restores its **exact real live numbers**, while
+  /// new accounts always start at zero and demo accounts always show showcase data.
+  final Map<String, _WorkspaceSnapshot> _userWorkspaces = {};
+
+  void _saveCurrentWorkspaceSnapshot() {
+    if (!isAuthenticated || isDemoAccount(currentUser)) return;
+    _userWorkspaces[currentUser.userId] = _WorkspaceSnapshot.fromState(this);
+  }
+
+  void _restoreWorkspaceSnapshot(_WorkspaceSnapshot s) {
+    clients = List.of(s.clients);
+    suppliers = List.of(s.suppliers);
+    products = List.of(s.products);
+    rfqs = List.of(s.rfqs);
+    currentQuotation = s.currentQuotation;
+    chatMessages = List.of(s.chatMessages);
+    orders = List.of(s.orders);
+    activeShipment = s.activeShipment;
+    hasShipment = s.hasShipment;
+    documents = List.of(s.documents);
+    ledgerEntries = List.of(s.ledgerEntries);
+    invoices = List.of(s.invoices);
+    notifications = List.of(s.notifications);
+    tasks = List.of(s.tasks);
+    disputes = List.of(s.disputes);
+    sanctionsRecords = List.of(s.sanctionsRecords);
+    lettersOfCredit = List.of(s.lettersOfCredit);
+    qualityInspections = List.of(s.qualityInspections);
+    totalMonthlyEarnings = s.totalMonthlyEarnings;
+    monthlyGrowthPct = s.monthlyGrowthPct;
+    totalReceived = s.totalReceived;
+    totalPending = s.totalPending;
+    escrowBalance = s.escrowBalance;
+    escrowReleasedPct = s.escrowReleasedPct;
+    escrowHeldPct = s.escrowHeldPct;
+    calcDealValue = s.calcDealValue;
+    customsChecklist = List.of(s.customsChecklist);
+  }
+
   void setCurrentUser(UserProfile user) {
+    final sameUser = isAuthenticated && currentUser.userId == user.userId;
+    if (!sameUser) {
+      _saveCurrentWorkspaceSnapshot();
+    }
     currentUser = user;
     isAuthenticated = true;
+    if (!sameUser) {
+      if (isDemoAccount(user)) {
+        // Demo accounts always present the full showcase trade numbers.
+        loadWorkspaceFrom(TradeState());
+      } else if (_userWorkspaces.containsKey(user.userId)) {
+        // Already-existing local account: restore its exact real live numbers
+        // (and if cloud is attached, Firestore streams reconcile live updates).
+        _restoreWorkspaceSnapshot(_userWorkspaces[user.userId]!);
+      } else {
+        // Brand-new account (or cloud account awaiting initial stream):
+        // start strictly at zero so demo numbers never appear.
+        resetToEmptyWorkspace();
+      }
+    }
     notifyListeners();
   }
 
   void loginAsRole(UserRole role) {
+    _saveCurrentWorkspaceSnapshot();
     currentUser = UserProfile(
       userId: 'usr-001',
       fullName: role == UserRole.agent
@@ -100,12 +170,12 @@ class TradeState extends ChangeNotifier {
               : role == UserRole.exporter
                   ? 'Shenzhen Tech Ltd'
                   : 'TradeLink HQ',
-      phone: '03226808199',
+      phone: '03000000000',
       role: role,
       accountTier: role == UserRole.agent ? 'Premium Agent' : 'Verified Enterprise',
     );
     isAuthenticated = true;
-    notifyListeners();
+    loadWorkspaceFrom(TradeState());
   }
 
   Future<void> updateUserProfile({
@@ -172,6 +242,7 @@ class TradeState extends ChangeNotifier {
   }
 
   void logout() {
+    _saveCurrentWorkspaceSnapshot();
     isAuthenticated = false;
     notifyListeners();
   }
@@ -271,6 +342,18 @@ class TradeState extends ChangeNotifier {
 
   Future<void> addClient(ClientModel client) async {
     clients.insert(0, client);
+    notifyListeners();
+    await LocalDatabaseService.instance.saveClient(client);
+  }
+
+  /// Replaces a client in place (same id) and persists it on the device.
+  Future<void> updateClient(ClientModel client) async {
+    final index = clients.indexWhere((c) => c.clientId == client.clientId);
+    if (index < 0) {
+      clients.insert(0, client);
+    } else {
+      clients[index] = client;
+    }
     notifyListeners();
     await LocalDatabaseService.instance.saveClient(client);
   }
@@ -622,6 +705,31 @@ class TradeState extends ChangeNotifier {
     ),
   ];
 
+  /// Updates an order's pipeline status (e.g. via drag-and-drop across stages)
+  /// and syncs the change to Firestore and the Supabase audit trail.
+  void updateOrderStatus(String orderId, String newStatus) {
+    for (final ord in orders) {
+      if (ord.orderId == orderId) {
+        if (ord.status == newStatus) return;
+        ord.status = newStatus;
+        ord.progressPct = switch (newStatus) {
+          'Processing' => ord.progressPct.clamp(15, 50),
+          'Shipped' => ord.progressPct.clamp(60, 85),
+          'Delivered' => 100,
+          _ => ord.progressPct,
+        };
+        if (newStatus == 'Delivered') {
+          for (final m in ord.milestones) {
+            m.isCompleted = true;
+          }
+        }
+        notifyListeners();
+        _put(TradeCollections.orders, ord.orderId, TradeCodecs.order(ord));
+        return;
+      }
+    }
+  }
+
   void advanceOrderMilestone(String orderId) {
     for (var ord in orders) {
       if (ord.orderId == orderId) {
@@ -778,8 +886,8 @@ class TradeState extends ChangeNotifier {
     withholdingTaxPct: 5.5,
   );
 
-  /// Built-in HS tariff catalogue used offline (Supabase `hs_codes` online).
-  final List<HsCodeModel> hsCatalog = [
+  /// Built-in HS tariff catalogue used offline (refreshed from Supabase `hs_codes` online).
+  List<HsCodeModel> hsCatalog = [
     HsCodeModel(hsCode: '9405.42', description: 'LED lamps and lighting fittings', customsDutyPct: 11.0, salesTaxPct: 18.0, additionalDutyPct: 2.0, withholdingTaxPct: 5.5),
     HsCodeModel(hsCode: '1006.30', description: 'Semi-milled or wholly milled rice', customsDutyPct: 0.0, salesTaxPct: 0.0, additionalDutyPct: 0.0, withholdingTaxPct: 1.0),
     HsCodeModel(hsCode: '5208.12', description: 'Woven cotton fabrics, plain weave, unbleached', customsDutyPct: 11.0, salesTaxPct: 18.0, additionalDutyPct: 2.0, withholdingTaxPct: 5.5),
@@ -789,6 +897,12 @@ class TradeState extends ChangeNotifier {
     HsCodeModel(hsCode: '8471.30', description: 'Portable computers (laptops)', customsDutyPct: 0.0, salesTaxPct: 18.0, additionalDutyPct: 0.0, withholdingTaxPct: 5.5),
     HsCodeModel(hsCode: '3004.90', description: 'Medicaments, packaged for retail sale', customsDutyPct: 3.0, salesTaxPct: 1.0, additionalDutyPct: 0.0, withholdingTaxPct: 1.0),
   ];
+
+  void setHsCatalog(List<HsCodeModel> codes) {
+    if (codes.isEmpty) return;
+    hsCatalog = codes;
+    notifyListeners();
+  }
 
   List<HsCodeModel> searchLocalHsCodes(String query) {
     final q = query.trim().toLowerCase();
@@ -944,15 +1058,61 @@ class TradeState extends ChangeNotifier {
     _put(TradeCollections.invoices, inv.invoiceId, TradeCodecs.invoice(inv), created: true);
   }
 
+  /// Marks an invoice paid and books the agent's commission on it: a pending
+  /// ledger entry (at the calculator's commission rate), updated earnings and
+  /// a payment alert. Paying the same invoice twice books nothing new.
   void markInvoicePaid(String invoiceId) {
     for (final inv in invoices) {
-      if (inv.invoiceId == invoiceId) {
-        inv.status = 'Paid';
-        notifyListeners();
-        _put(TradeCollections.invoices, inv.invoiceId, TradeCodecs.invoice(inv));
-        return;
+      if (inv.invoiceId != invoiceId) continue;
+      if (inv.status == 'Paid') return;
+      inv.status = 'Paid';
+      _put(TradeCollections.invoices, inv.invoiceId, TradeCodecs.invoice(inv));
+
+      final entryId = 'led-${inv.invoiceId}';
+      if (!ledgerEntries.any((e) => e.entryId == entryId)) {
+        final commission = double.parse((inv.amount * calcCommissionRate / 100).toStringAsFixed(2));
+        final entry = LedgerEntryModel(
+          entryId: entryId,
+          orderNumber: inv.invoiceNumber,
+          clientName: inv.clientName,
+          commissionAmount: commission,
+          status: 'Pending',
+          paymentMethod: selectedPaymentMethod,
+          dateText: _todayText(),
+        );
+        ledgerEntries.insert(0, entry);
+        totalPending += commission;
+        totalMonthlyEarnings += commission;
+        _put(TradeCollections.ledger, entry.entryId, TradeCodecs.ledger(entry), created: true);
+
+        final alert = NotificationModel(
+          notificationId: 'ntf-${inv.invoiceId}-paid',
+          title: 'Payment received · ${inv.invoiceNumber}',
+          detail: '${inv.clientName} paid ${_usd(inv.amount)}. '
+              'Commission of ${_usd(commission)} added to your ledger.',
+          category: 'Payments',
+          group: 'Today',
+          timeAgo: 'Just now',
+          isRead: false,
+        );
+        notifications.insert(0, alert);
+        _put(TradeCollections.notifications, alert.notificationId, TradeCodecs.notification(alert), created: true);
       }
+      notifyListeners();
+      return;
     }
+  }
+
+  static const _monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  static String _todayText() {
+    final d = DateTime.now();
+    return '${d.day} ${_monthNames[d.month - 1]} ${d.year}';
+  }
+
+  static String _usd(double v) {
+    final whole = v.round().toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+    return '\$$whole';
   }
 
   // Payments & Escrow State
@@ -1636,8 +1796,49 @@ class TradeState extends ChangeNotifier {
     };
   }
 
+  /// Clears all account-owned trade records and zeroes every financial counter
+  /// so freshly registered accounts start realistically from zero while keeping
+  /// public reference/market data (FX rates, HS catalog, ports, freight routes).
+  void resetToEmptyWorkspace() {
+    clients = [];
+    suppliers = [];
+    products = [];
+    rfqs = [];
+    currentQuotation = _blankQuotation();
+    chatMessages = [];
+    orders = [];
+    hasShipment = false;
+    documents = [];
+    ledgerEntries = [];
+    invoices = [];
+    notifications = [];
+    tasks = [];
+    disputes = [];
+    sanctionsRecords = [];
+    lettersOfCredit = [];
+    qualityInspections = [];
+
+    totalMonthlyEarnings = 0.0;
+    monthlyGrowthPct = 0.0;
+    totalReceived = 0.0;
+    totalPending = 0.0;
+    escrowBalance = 0.0;
+    escrowReleasedPct = 0.0;
+    escrowHeldPct = 0.0;
+    calcDealValue = 0.0;
+
+    customsChecklist = [
+      for (final item in customsChecklist)
+        ComplianceCheckItem(title: item.title, isChecked: false),
+    ];
+    notifyListeners();
+  }
+
   /// Copies every workspace collection from [other] (used to restore demo data).
   void loadWorkspaceFrom(TradeState other) {
+    clients = other.clients;
+    suppliers = other.suppliers;
+    products = other.products;
     rfqs = other.rfqs;
     currentQuotation = other.currentQuotation;
     chatMessages = other.chatMessages;
@@ -1648,6 +1849,7 @@ class TradeState extends ChangeNotifier {
     ledgerEntries = other.ledgerEntries;
     invoices = other.invoices;
     notifications = other.notifications;
+    tasks = other.tasks;
     disputes = other.disputes;
     sanctionsRecords = other.sanctionsRecords;
     lettersOfCredit = other.lettersOfCredit;
@@ -1658,6 +1860,96 @@ class TradeState extends ChangeNotifier {
     monthlyGrowthPct = other.monthlyGrowthPct;
     applyWorkspace(other.workspaceJson());
   }
+}
+
+class _WorkspaceSnapshot {
+  const _WorkspaceSnapshot({
+    required this.clients,
+    required this.suppliers,
+    required this.products,
+    required this.rfqs,
+    required this.currentQuotation,
+    required this.chatMessages,
+    required this.orders,
+    required this.activeShipment,
+    required this.hasShipment,
+    required this.documents,
+    required this.ledgerEntries,
+    required this.invoices,
+    required this.notifications,
+    required this.tasks,
+    required this.disputes,
+    required this.sanctionsRecords,
+    required this.lettersOfCredit,
+    required this.qualityInspections,
+    required this.totalMonthlyEarnings,
+    required this.monthlyGrowthPct,
+    required this.totalReceived,
+    required this.totalPending,
+    required this.escrowBalance,
+    required this.escrowReleasedPct,
+    required this.escrowHeldPct,
+    required this.calcDealValue,
+    required this.customsChecklist,
+  });
+
+  final List<ClientModel> clients;
+  final List<SupplierModel> suppliers;
+  final List<ProductModel> products;
+  final List<RfqModel> rfqs;
+  final QuotationModel currentQuotation;
+  final List<ChatMessageModel> chatMessages;
+  final List<TradeOrderModel> orders;
+  final ShipmentModel activeShipment;
+  final bool hasShipment;
+  final List<TradeDocumentModel> documents;
+  final List<LedgerEntryModel> ledgerEntries;
+  final List<InvoiceModel> invoices;
+  final List<NotificationModel> notifications;
+  final List<TaskItemModel> tasks;
+  final List<TradeDisputeModel> disputes;
+  final List<SanctionsScreeningRecord> sanctionsRecords;
+  final List<LetterOfCreditModel> lettersOfCredit;
+  final List<QualityInspectionModel> qualityInspections;
+  final double totalMonthlyEarnings;
+  final double monthlyGrowthPct;
+  final double totalReceived;
+  final double totalPending;
+  final double escrowBalance;
+  final double escrowReleasedPct;
+  final double escrowHeldPct;
+  final double calcDealValue;
+  final List<ComplianceCheckItem> customsChecklist;
+
+  factory _WorkspaceSnapshot.fromState(TradeState s) => _WorkspaceSnapshot(
+        clients: List.of(s.clients),
+        suppliers: List.of(s.suppliers),
+        products: List.of(s.products),
+        rfqs: List.of(s.rfqs),
+        currentQuotation: s.currentQuotation,
+        chatMessages: List.of(s.chatMessages),
+        orders: List.of(s.orders),
+        activeShipment: s.activeShipment,
+        hasShipment: s.hasShipment,
+        documents: List.of(s.documents),
+        ledgerEntries: List.of(s.ledgerEntries),
+        invoices: List.of(s.invoices),
+        notifications: List.of(s.notifications),
+        tasks: List.of(s.tasks),
+        disputes: List.of(s.disputes),
+        sanctionsRecords: List.of(s.sanctionsRecords),
+        lettersOfCredit: List.of(s.lettersOfCredit),
+        qualityInspections: List.of(s.qualityInspections),
+        totalMonthlyEarnings: s.totalMonthlyEarnings,
+        monthlyGrowthPct: s.monthlyGrowthPct,
+        totalReceived: s.totalReceived,
+        totalPending: s.totalPending,
+        escrowBalance: s.escrowBalance,
+        escrowReleasedPct: s.escrowReleasedPct,
+        escrowHeldPct: s.escrowHeldPct,
+        calcDealValue: s.calcDealValue,
+        customsChecklist: List.of(s.customsChecklist),
+      );
 }
 
 class TradeStateInherited extends InheritedNotifier<TradeState> {

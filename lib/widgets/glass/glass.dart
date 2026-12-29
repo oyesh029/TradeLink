@@ -1,9 +1,12 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../theme/app_colors.dart';
+import '../visual_fx/cinematic_fx.dart';
+import 'liquid_glass.dart';
 
 /// TradeLink "glass" design kit.
 ///
@@ -57,7 +60,8 @@ class Glass {
   static const EdgeInsets pagePadding = EdgeInsets.fromLTRB(20, 8, 20, 32);
 }
 
-/// Soft gradient canvas with three diffused colour glows.
+/// Rich electric aurora gradient canvas with architectural meridians,
+/// dot-grid texture, and vivid layered mesh glows.
 class GlassBackground extends StatelessWidget {
   final Widget child;
 
@@ -71,38 +75,97 @@ class GlassBackground extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
+          stops: const [0.0, 0.45, 1.0],
           colors: isDark
-              ? const [Color(0xFF060B18), Color(0xFF0A1429), Color(0xFF0C1934)]
-              : const [Color(0xFFF4F7FB), Color(0xFFEAF0F7), Color(0xFFE3EAF3)],
+              ? const [Color(0xFF030712), Color(0xFF07152E), Color(0xFF0A2444)]
+              : const [Color(0xFFF8FBFF), Color(0xFFE6F1FE), Color(0xFFD9E9FC)],
         ),
       ),
       child: Stack(
         fit: StackFit.expand,
         children: [
           _Glow(
-            top: -140,
-            left: -100,
-            size: 360,
-            color: AppColors.tradeTeal.withValues(alpha: isDark ? 0.20 : 0.18),
+            top: -190,
+            left: -130,
+            size: 620,
+            color: const Color(0xFF00D4C4).withValues(alpha: isDark ? 0.34 : 0.28),
           ),
           _Glow(
-            top: 260,
-            right: -160,
-            size: 340,
-            color: (isDark ? const Color(0xFF4F46E5) : AppColors.oceanBlue)
-                .withValues(alpha: isDark ? 0.16 : 0.12),
+            top: 80,
+            right: -190,
+            size: 580,
+            color: (isDark ? const Color(0xFF4F46E5) : const Color(0xFF2563EB))
+                .withValues(alpha: isDark ? 0.32 : 0.20),
           ),
           _Glow(
-            bottom: -170,
-            left: 40,
-            size: 380,
-            color: AppColors.gold.withValues(alpha: isDark ? 0.08 : 0.14),
+            bottom: -220,
+            left: 80,
+            size: 540,
+            color: const Color(0xFFF59E0B).withValues(alpha: isDark ? 0.18 : 0.20),
+          ),
+          _Glow(
+            bottom: 80,
+            right: -120,
+            size: 460,
+            color: const Color(0xFF0EA5E9).withValues(alpha: isDark ? 0.22 : 0.16),
+          ),
+          IgnorePointer(
+            child: CustomPaint(
+              painter: _SubtleDotGridPainter(isDark: isDark),
+            ),
+          ),
+          // Volumetric fog god-rays + deterministic luminous particles (static phase for zero idle CPU)
+          VolumetricFogLayer(
+            phase: 0.22,
+            density: isDark ? 0.42 : 0.22,
+            fogColor: isDark ? const Color(0xFF00D4C4) : const Color(0xFF38BDF8),
+            rayColor: isDark ? const Color(0xFF99F6E4) : Colors.white,
+          ),
+          ParticleSystemLayer(
+            phase: 0.31,
+            count: isDark ? 26 : 16,
+            color: isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0EA5E9),
+            secondaryColor: const Color(0xFFFBBF24),
           ),
           child,
         ],
       ),
     );
   }
+}
+
+class _SubtleDotGridPainter extends CustomPainter {
+  const _SubtleDotGridPainter({required this.isDark});
+
+  final bool isDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final dotPaint = Paint()
+      ..color = (isDark ? const Color(0xFF99F6E4) : AppColors.deepNavy)
+          .withValues(alpha: isDark ? 0.065 : 0.04);
+    const step = 34.0;
+    for (var x = step / 2; x < size.width; x += step) {
+      for (var y = step / 2; y < size.height; y += step) {
+        canvas.drawCircle(Offset(x, y), 1.05, dotPaint);
+      }
+    }
+
+    // Subtle architectural meridian arcs in the top-right corner
+    final arcPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..color = (isDark ? const Color(0xFF38BDF8) : AppColors.oceanBlue)
+          .withValues(alpha: isDark ? 0.075 : 0.055);
+    final center = Offset(size.width * 0.88, size.height * 0.18);
+    for (final r in [160.0, 260.0, 380.0]) {
+      canvas.drawCircle(center, r, arcPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SubtleDotGridPainter oldDelegate) =>
+      oldDelegate.isDark != isDark;
 }
 
 class _Glow extends StatelessWidget {
@@ -168,46 +231,32 @@ class GlassCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final borderRadius = BorderRadius.circular(radius);
-    final base = Glass.fill(context);
-    final color = tint == null
-        ? base
-        : Color.alphaBlend(tint!.withValues(alpha: Glass.dark(context) ? 0.14 : 0.10), base);
+    final isDark = Glass.dark(context);
 
-    Widget surface = DecoratedBox(
-      decoration: BoxDecoration(
-        color: color,
+    final inner = Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
         borderRadius: borderRadius,
-        border: Border.all(color: Glass.stroke(context), width: 1),
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: borderRadius,
-          child: Padding(padding: padding, child: child),
-        ),
+        child: Padding(padding: padding, child: child),
       ),
     );
 
-    if (blur) {
-      surface = ClipRRect(
-        borderRadius: borderRadius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: surface,
-        ),
-      );
-    }
-
-    return Container(
-      margin: margin,
-      decoration: BoxDecoration(borderRadius: borderRadius, boxShadow: Glass.shadow(context)),
-      child: surface,
+    final surface = LiquidGlassSurface(
+      radius: radius,
+      blurSigma: isDark ? 22 : 20,
+      enableBlur: blur,
+      tint: tint,
+      child: inner,
     );
+
+    return margin == null
+        ? surface
+        : Padding(padding: margin!, child: surface);
   }
 }
 
-/// Round frosted icon button (back, bell, add …).
+/// Round Liquid Glass icon button (back, bell, add …) with refractive rim & haptics.
 class GlassIconButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback? onPressed;
@@ -228,16 +277,34 @@ class GlassIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final button = SizedBox(
-      width: size,
-      height: size,
-      child: Material(
-        color: Glass.fill(context),
-        shape: CircleBorder(side: BorderSide(color: Glass.stroke(context))),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onPressed,
-          child: Icon(icon, size: size * 0.45, color: color ?? Glass.text(context)),
+    final isDark = Glass.dark(context);
+    final button = LiquidPressScale(
+      onTap: onPressed,
+      pressedScale: 0.92,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: LiquidGlassSurface(
+          radius: size / 2,
+          blurSigma: 18,
+          strokeWidth: 1.15,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: onPressed == null
+                  ? null
+                  : () {
+                      HapticFeedback.selectionClick();
+                      onPressed!();
+                    },
+              child: Icon(
+                icon,
+                size: size * 0.45,
+                color: color ?? (isDark ? Colors.white : Glass.text(context)),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -486,6 +553,8 @@ class StatusPill extends StatelessWidget {
       ),
       child: Text(
         text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: color),
       ),
     );
@@ -563,7 +632,11 @@ class GlassTile extends StatelessWidget {
                   ],
                 ),
               ),
-              if (trailing != null) ...[const SizedBox(width: 10), trailing!],
+              if (trailing != null) ...[
+                const SizedBox(width: 10),
+                // Long pills must never push the row off a small phone.
+                ConstrainedBox(constraints: const BoxConstraints(maxWidth: 128), child: trailing!),
+              ],
             ],
           ),
         ),
@@ -623,27 +696,60 @@ class PillTabs extends StatelessWidget {
   }
 }
 
-/// Quiet placeholder for empty lists.
+/// Quiet placeholder for empty lists, optionally with a title and primary CTA.
 class EmptyState extends StatelessWidget {
   final IconData icon;
   final String message;
+  final String? title;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
-  const EmptyState({super.key, required this.icon, required this.message});
+  const EmptyState({
+    super.key,
+    required this.icon,
+    required this.message,
+    this.title,
+    this.actionLabel,
+    this.onAction,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 48),
-      child: Column(
-        children: [
-          Icon(icon, size: 40, color: Glass.muted(context).withValues(alpha: 0.6)),
-          const SizedBox(height: 12),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 14, color: Glass.muted(context)),
-          ),
-        ],
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 42, color: Glass.muted(context).withValues(alpha: 0.65)),
+            if (title != null) ...[
+              const SizedBox(height: 14),
+              Text(
+                title!,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: Glass.text(context),
+                ),
+              ),
+              const SizedBox(height: 6),
+            ] else
+              const SizedBox(height: 12),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, color: Glass.muted(context)),
+            ),
+            if (actionLabel != null && onAction != null) ...[
+              const SizedBox(height: 18),
+              OutlinedButton(
+                onPressed: onAction,
+                child: Text(actionLabel!),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -670,71 +776,86 @@ class GlassButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Glass.dark(context);
     final fg = secondary ? Glass.text(context) : Colors.white;
-    final radius = BorderRadius.circular(16);
-    return SizedBox(
+    final radius = BorderRadius.circular(18);
+    final content = SizedBox(
       height: 54,
       width: double.infinity,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: radius,
-          color: secondary ? Glass.fill(context) : null,
-          border: secondary ? Border.all(color: Glass.stroke(context)) : null,
-          gradient: secondary
-              ? null
-              : LinearGradient(
-                  colors: isDark
-                      ? const [Color(0xFF13A89E), Color(0xFF0E8C84)]
-                      : const [Color(0xFF0B2545), Color(0xFF16386A)],
-                ),
-          boxShadow: secondary
-              ? null
-              : [
-                  BoxShadow(
-                    color: (isDark ? AppColors.tradeTeal : AppColors.deepNavy)
-                        .withValues(alpha: 0.25),
-                    blurRadius: 18,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
+      child: CustomPaint(
+        foregroundPainter: LiquidGlassRimPainter(
+          radius: 18,
+          isDark: isDark,
+          strokeWidth: secondary ? 1.15 : 1.35,
+          accent: secondary ? null : const Color(0xFF99F6E4),
         ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
             borderRadius: radius,
-            onTap: loading ? null : onPressed,
-            child: Center(
-              child: loading
-                  ? SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2.4, color: fg),
-                    )
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (icon != null) ...[
-                          Icon(icon, size: 20, color: fg),
-                          const SizedBox(width: 10),
-                        ],
-                        Flexible(
-                          child: Text(
-                            label,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w600,
-                              color: fg,
-                              letterSpacing: 0.1,
+            color: secondary ? Glass.fill(context) : null,
+            gradient: secondary
+                ? null
+                : LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: isDark
+                        ? const [Color(0xFF15C2B7), Color(0xFF0D8E87), Color(0xFF0B6D7E)]
+                        : const [Color(0xFF123663), Color(0xFF0B2545), Color(0xFF0D4E66)],
+                  ),
+            boxShadow: secondary
+                ? null
+                : [
+                    BoxShadow(
+                      color: (isDark ? AppColors.tradeTeal : AppColors.deepNavy)
+                          .withValues(alpha: 0.30),
+                      blurRadius: 22,
+                      offset: const Offset(0, 9),
+                    ),
+                  ],
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: radius,
+              onTap: loading || onPressed == null
+                  ? null
+                  : () {
+                      HapticFeedback.lightImpact();
+                      onPressed!();
+                    },
+              child: Center(
+                child: loading
+                    ? SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.4, color: fg),
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (icon != null) ...[
+                            Icon(icon, size: 20, color: fg),
+                            const SizedBox(width: 10),
+                          ],
+                          Flexible(
+                            child: Text(
+                              label,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700,
+                                color: fg,
+                                letterSpacing: 0.1,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
+              ),
             ),
           ),
         ),
       ),
     );
+    return LiquidPressScale(onTap: loading ? null : onPressed, child: content);
   }
 }
 
@@ -853,8 +974,9 @@ void showGlassToast(BuildContext context, String message, {bool error = false}) 
     );
 }
 
-/// Page transition that gives every pushed route its own glass canvas, so
-/// transparent pages never show the page underneath while animating.
+/// Liquid Glass depth page transition: incoming route glides up with a crisp
+/// fade and soft scale-in while the outgoing route gently recedes in depth.
+/// Honors reduced-motion accessibility settings automatically.
 class GlassPageTransitionsBuilder extends PageTransitionsBuilder {
   const GlassPageTransitionsBuilder();
 
@@ -866,12 +988,33 @@ class GlassPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
-    return FadeTransition(
-      opacity: curved,
-      child: SlideTransition(
-        position: Tween<Offset>(begin: const Offset(0, 0.025), end: Offset.zero).animate(curved),
-        child: GlassBackground(child: child),
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return GlassBackground(child: child);
+    }
+    final enter = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    final exit = CurvedAnimation(
+      parent: secondaryAnimation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    return ScaleTransition(
+      scale: Tween<double>(begin: 1.0, end: 0.965).animate(exit),
+      child: FadeTransition(
+        opacity: enter,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.032),
+            end: Offset.zero,
+          ).animate(enter),
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.972, end: 1.0).animate(enter),
+            child: GlassBackground(child: child),
+          ),
+        ),
       ),
     );
   }
@@ -959,7 +1102,10 @@ class _SparklinePainter extends CustomPainter {
         ..strokeWidth = 2.4
         ..strokeCap = StrokeCap.round,
     );
-    canvas.drawCircle(points.last, 4, Paint()..color = color);
+    // Luminous outer halo around live endpoint
+    canvas.drawCircle(points.last, 8.5, Paint()..color = color.withValues(alpha: 0.28));
+    canvas.drawCircle(points.last, 4.2, Paint()..color = Colors.white);
+    canvas.drawCircle(points.last, 2.6, Paint()..color = color);
   }
 
   @override
@@ -967,7 +1113,7 @@ class _SparklinePainter extends CustomPainter {
       old.values != values || old.color != color;
 }
 
-/// Thin rounded progress bar.
+/// Thin rounded progress bar that animates smoothly to [value].
 class GlassProgress extends StatelessWidget {
   final double value;
   final Color? color;
@@ -976,14 +1122,28 @@ class GlassProgress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final target = value.clamp(0.0, 1.0).toDouble();
+    final disableMotion = MediaQuery.disableAnimationsOf(context);
     return ClipRRect(
       borderRadius: BorderRadius.circular(6),
-      child: LinearProgressIndicator(
-        value: value.clamp(0, 1).toDouble(),
-        minHeight: 6,
-        backgroundColor: Glass.dark(context) ? const Color(0x1AFFFFFF) : const Color(0x140B2545),
-        valueColor: AlwaysStoppedAnimation(color ?? AppColors.tradeTeal),
-      ),
+      child: disableMotion
+          ? LinearProgressIndicator(
+              value: target,
+              minHeight: 6,
+              backgroundColor: Glass.dark(context) ? const Color(0x1AFFFFFF) : const Color(0x140B2545),
+              valueColor: AlwaysStoppedAnimation(color ?? AppColors.tradeTeal),
+            )
+          : TweenAnimationBuilder<double>(
+              tween: Tween<double>(begin: 0.0, end: target),
+              duration: const Duration(milliseconds: 420),
+              curve: Curves.easeOutCubic,
+              builder: (context, v, _) => LinearProgressIndicator(
+                value: v,
+                minHeight: 6,
+                backgroundColor: Glass.dark(context) ? const Color(0x1AFFFFFF) : const Color(0x140B2545),
+                valueColor: AlwaysStoppedAnimation(color ?? AppColors.tradeTeal),
+              ),
+            ),
     );
   }
 }

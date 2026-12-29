@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../../data/repositories/repositories.dart' show ClientRepository;
 import '../../models/firestore_client_model.dart';
-import '../../services/client_firestore_repository.dart';
 import '../../theme/app_colors.dart';
+import '../../viewmodels/client_form_view_model.dart';
 import '../../utils/client_validators.dart';
 import '../../widgets/glass/glass.dart';
 
@@ -48,16 +49,21 @@ class _ClientFormScreenState extends State<ClientFormScreen> {
   late ClientStatus _selectedStatus;
   late bool _isVerified;
 
-  bool _isSaving = false;
+  late final ClientFormViewModel _vm;
   bool _hasSubmittedOnce = false;
-  String? _submitError;
 
-  ClientRepository get _repo =>
-      widget.repository ?? ClientFirestoreRepository.instance;
+  bool get _isSaving => _vm.isBusy;
+  String? get _submitError => _vm.errorMessage;
 
   @override
   void initState() {
     super.initState();
+    _vm = ClientFormViewModel(
+      repository: widget.repository,
+      userId: widget.userId,
+      existingClient: widget.existingClient,
+    );
+    _vm.addListener(_onVmChanged);
     final existing = widget.existingClient;
 
     _companyController = TextEditingController(
@@ -94,8 +100,14 @@ class _ClientFormScreenState extends State<ClientFormScreen> {
     _isVerified = existing?.isVerified ?? false;
   }
 
+  void _onVmChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _vm.removeListener(_onVmChanged);
+    _vm.dispose();
     _companyController.dispose();
     _contactController.dispose();
     _emailController.dispose();
@@ -109,16 +121,12 @@ class _ClientFormScreenState extends State<ClientFormScreen> {
   }
 
   Future<void> _handleSubmit() async {
-    setState(() {
-      _hasSubmittedOnce = true;
-      _submitError = null;
-    });
+    setState(() => _hasSubmittedOnce = true);
+    _vm.clearError();
 
     if (!(_formKey.currentState?.validate() ?? false)) {
       return;
     }
-
-    setState(() => _isSaving = true);
 
     final record = FirestoreClient(
       id: widget.existingClient?.id ?? '',
@@ -138,14 +146,10 @@ class _ClientFormScreenState extends State<ClientFormScreen> {
       updatedAt: widget.existingClient?.updatedAt,
     );
 
-    try {
-      if (widget.isEditing) {
-        await _repo.updateClient(widget.userId, record);
-      } else {
-        await _repo.createClient(widget.userId, record);
-      }
+    final ok = await _vm.saveClient(record);
+    if (!mounted) return;
 
-      if (!mounted) return;
+    if (ok) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Row(
@@ -156,7 +160,7 @@ class _ClientFormScreenState extends State<ClientFormScreen> {
                 child: Text(
                   widget.isEditing
                       ? '${record.companyName} updated successfully.'
-                      : '${record.companyName} saved to Cloud Firestore.',
+                      : '${record.companyName} saved.',
                 ),
               ),
             ],
@@ -165,35 +169,21 @@ class _ClientFormScreenState extends State<ClientFormScreen> {
         ),
       );
       Navigator.pop(context, true);
-    } on ClientRepositoryException catch (e) {
-      if (!mounted) return;
-      setState(() => _submitError = e.message);
+    } else {
+      final message =
+          _vm.errorMessage ?? 'Unexpected error while saving. Please try again.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Row(
             children: [
               const Icon(Icons.error_outline, color: Colors.white, size: 18),
               const SizedBox(width: 8),
-              Expanded(child: Text(e.message)),
+              Expanded(child: Text(message)),
             ],
           ),
           backgroundColor: AppColors.alertRed,
         ),
       );
-    } catch (_) {
-      if (!mounted) return;
-      const fallback = 'Unexpected error while saving. Please try again.';
-      setState(() => _submitError = fallback);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(fallback),
-          backgroundColor: AppColors.alertRed,
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _isSaving = false);
-      }
     }
   }
 
@@ -345,74 +335,69 @@ class _ClientFormScreenState extends State<ClientFormScreen> {
                       borderColor: borderColor,
                       textPrimary: textPrimary,
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: DropdownButtonFormField<ClientRole>(
-                                initialValue: _selectedRole,
-                                decoration: _fieldDecoration(
-                                  label: 'Partner Role *',
-                                  icon: Icons.swap_horiz_rounded,
-                                  surfaceBg: surfaceBg,
-                                  borderColor: borderColor,
-                                  textSecondary: textSecondary,
+                        // Stacked: two dropdowns side by side overflow on phones.
+                        DropdownButtonFormField<ClientRole>(
+                          isExpanded: true,
+                          initialValue: _selectedRole,
+                          decoration: _fieldDecoration(
+                            label: 'Partner Role *',
+                            icon: Icons.swap_horiz_rounded,
+                            surfaceBg: surfaceBg,
+                            borderColor: borderColor,
+                            textSecondary: textSecondary,
+                          ),
+                          dropdownColor: cardBg,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: textPrimary,
+                          ),
+                          items: ClientRole.values
+                              .map(
+                                (role) => DropdownMenuItem(
+                                  value: role,
+                                  child: Text(role.label),
                                 ),
-                                dropdownColor: cardBg,
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  color: textPrimary,
+                              )
+                              .toList(),
+                          onChanged: _isSaving
+                              ? null
+                              : (val) {
+                                  if (val != null) {
+                                    setState(() => _selectedRole = val);
+                                  }
+                                },
+                        ),
+                        const SizedBox(height: 14),
+                        DropdownButtonFormField<ClientStatus>(
+                          isExpanded: true,
+                          initialValue: _selectedStatus,
+                          decoration: _fieldDecoration(
+                            label: 'Account Status *',
+                            icon: Icons.flag_outlined,
+                            surfaceBg: surfaceBg,
+                            borderColor: borderColor,
+                            textSecondary: textSecondary,
+                          ),
+                          dropdownColor: cardBg,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: textPrimary,
+                          ),
+                          items: ClientStatus.values
+                              .map(
+                                (status) => DropdownMenuItem(
+                                  value: status,
+                                  child: Text(status.label),
                                 ),
-                                items: ClientRole.values
-                                    .map(
-                                      (role) => DropdownMenuItem(
-                                        value: role,
-                                        child: Text(role.label),
-                                      ),
-                                    )
-                                    .toList(),
-                                onChanged: _isSaving
-                                    ? null
-                                    : (val) {
-                                        if (val != null) {
-                                          setState(() => _selectedRole = val);
-                                        }
-                                      },
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: DropdownButtonFormField<ClientStatus>(
-                                initialValue: _selectedStatus,
-                                decoration: _fieldDecoration(
-                                  label: 'Account Status *',
-                                  icon: Icons.flag_outlined,
-                                  surfaceBg: surfaceBg,
-                                  borderColor: borderColor,
-                                  textSecondary: textSecondary,
-                                ),
-                                dropdownColor: cardBg,
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  color: textPrimary,
-                                ),
-                                items: ClientStatus.values
-                                    .map(
-                                      (status) => DropdownMenuItem(
-                                        value: status,
-                                        child: Text(status.label),
-                                      ),
-                                    )
-                                    .toList(),
-                                onChanged: _isSaving
-                                    ? null
-                                    : (val) {
-                                        if (val != null) {
-                                          setState(() => _selectedStatus = val);
-                                        }
-                                      },
-                              ),
-                            ),
-                          ],
+                              )
+                              .toList(),
+                          onChanged: _isSaving
+                              ? null
+                              : (val) {
+                                  if (val != null) {
+                                    setState(() => _selectedStatus = val);
+                                  }
+                                },
                         ),
                         const SizedBox(height: 14),
                         _buildInputField(
@@ -601,10 +586,10 @@ class _ClientFormScreenState extends State<ClientFormScreen> {
                           _isSaving
                               ? (widget.isEditing
                                     ? 'Updating Record...'
-                                    : 'Saving to Firestore...')
+                                    : 'Saving...')
                               : (widget.isEditing
                                     ? 'Update Client Record'
-                                    : 'Save Client to Firestore'),
+                                    : 'Save Client'),
                           style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w700,

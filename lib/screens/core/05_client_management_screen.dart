@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 
+import '../../data/repositories/repositories.dart'
+    show ClientRepository, FallbackClientRepository;
 import '../../models/firestore_client_model.dart';
-import '../../models/trade_models.dart';
-import '../../services/client_firestore_repository.dart';
-import '../../services/firebase_auth_service.dart';
+import '../../services/csv_export.dart';
+import '../../services/user_collection_repository.dart';
 import '../../state/trade_state.dart';
 import '../../theme/app_colors.dart';
+import '../../viewmodels/client_list_view_model.dart';
+import '../../widgets/cloud/device_mode_notice.dart';
 import '../../widgets/glass/glass.dart';
-import '../access/02_login_screen.dart';
+import '../../widgets/glass/skeleton_loader.dart';
+import '../../widgets/layout/responsive_layout.dart';
 import '06_client_profile_screen.dart';
 import '07_supplier_directory_screen.dart';
 import '08_product_catalog_screen.dart';
@@ -16,7 +20,8 @@ import 'client_form_screen.dart';
 /// Module 05: Clients & Partners Management Screen
 ///
 /// Backed by real-time Cloud Firestore (`users/{uid}/clients`) via
-/// [ClientRepository]. Screens never import or call Firestore directly.
+/// [ClientRepository], falling back to this device when there is no cloud
+/// account or the cloud refuses, so the module always works.
 class ClientManagementScreen extends StatefulWidget {
   final ClientRepository? repository;
   final String? userIdOverride;
@@ -32,25 +37,30 @@ class ClientManagementScreen extends StatefulWidget {
 }
 
 class _ClientManagementScreenState extends State<ClientManagementScreen> {
-  String _selectedRoleFilter = 'All';
-  String _selectedStatusFilter = 'All';
-  String _searchQuery = '';
-  int _streamRetryKey = 0;
+  ClientListViewModel? _vmCache;
+  List<FirestoreClient> _visible = const [];
   final _searchController = TextEditingController();
 
-  ClientRepository get _repo =>
-      widget.repository ?? ClientFirestoreRepository.instance;
+  /// ViewModel owning filters, search, live stream, cloud retry, and deletes.
+  ClientListViewModel get _vm => _vmCache ??= ClientListViewModel(
+        repository: widget.repository ?? _defaultRepository(),
+        userId: widget.userIdOverride ?? activeUserId(),
+      );
 
-  bool get _useCloudFirestore =>
-      widget.repository != null || FirebaseAuthService.instance.isFirebaseReady;
+  ClientRepository get _repo => _vm.repository;
 
-  String? get _activeUid {
-    if (widget.userIdOverride != null) return widget.userIdOverride;
-    return FirebaseAuthService.instance.currentUid;
-  }
+  ClientRepository _defaultRepository() =>
+      ClientListViewModel.createDefaultRepository(TradeStateInherited.of(context));
+
+  String get _uid => _vm.userId;
+
+  FallbackClientRepository? get _fallback => _vm.fallbackRepository;
+
+  void _retryCloud() => _vm.retryCloud();
 
   @override
   void dispose() {
+    _vmCache?.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -120,7 +130,7 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
           ],
         ),
         content: Text(
-          'Are you sure you want to permanently delete "${client.companyName}" (${client.role.label}) from Cloud Firestore? This action cannot be undone.',
+          'Are you sure you want to permanently delete "${client.companyName}" (${client.role.label})? This action cannot be undone.',
           style: TextStyle(
             fontSize: 13,
             color: isDark
@@ -146,9 +156,9 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
 
     if (confirmed != true) return false;
 
-    try {
-      await _repo.deleteClient(uid, client.id);
-      if (!mounted) return true;
+    final errorMessage = await _vm.deleteClient(client.id);
+    if (!mounted) return errorMessage == null;
+    if (errorMessage == null) {
       ScaffoldMessenger.of(this.context).showSnackBar(
         SnackBar(
           content: Row(
@@ -157,7 +167,7 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '${client.companyName} deleted from Cloud Firestore.',
+                  '${client.companyName} deleted.',
                 ),
               ),
             ],
@@ -166,175 +176,116 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
         ),
       );
       return true;
-    } on ClientRepositoryException catch (e) {
-      if (!mounted) return false;
-      ScaffoldMessenger.of(this.context).showSnackBar(
-        SnackBar(content: Text(e.message), backgroundColor: AppColors.alertRed),
-      );
-      return false;
-    } catch (_) {
-      if (!mounted) return false;
-      ScaffoldMessenger.of(this.context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Unable to delete record. Please check your connection.',
-          ),
-          backgroundColor: AppColors.alertRed,
-        ),
-      );
-      return false;
     }
-  }
 
-  void _confirmDeleteLocalClient(
-    BuildContext context,
-    ClientModel client,
-    TradeState state,
-  ) {
-    final isDark = state.isDarkMode;
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: isDark ? AppColors.sheetDark : AppColors.sheetLight,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Remove Trader?'),
-        content: Text(
-          'Are you sure you want to remove "${client.companyName}" from the local database?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await state.removeClient(client.clientId);
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('${client.companyName} removed.'),
-                    backgroundColor: AppColors.alertRed,
-                  ),
-                );
-              }
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.alertRed,
-            ),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    ScaffoldMessenger.of(this.context).showSnackBar(
+      SnackBar(content: Text(errorMessage), backgroundColor: AppColors.alertRed),
     );
-  }
-
-  List<FirestoreClient> _applyFilters(List<FirestoreClient> allClients) {
-    final q = _searchQuery.trim().toLowerCase();
-    return allClients.where((client) {
-      final matchesSearch =
-          q.isEmpty ||
-          client.companyName.toLowerCase().contains(q) ||
-          client.contactPerson.toLowerCase().contains(q) ||
-          client.country.toLowerCase().contains(q) ||
-          client.email.toLowerCase().contains(q) ||
-          client.phone.toLowerCase().contains(q);
-
-      if (!matchesSearch) return false;
-
-      if (_selectedRoleFilter == 'Importers' &&
-          client.role != ClientRole.importer) {
-        return false;
-      }
-      if (_selectedRoleFilter == 'Exporters' &&
-          client.role != ClientRole.exporter) {
-        return false;
-      }
-      if (_selectedRoleFilter == 'Verified' && !client.isVerified) {
-        return false;
-      }
-
-      if (_selectedStatusFilter != 'All' &&
-          client.status.label != _selectedStatusFilter) {
-        return false;
-      }
-
-      return true;
-    }).toList();
+    return false;
   }
 
   @override
   Widget build(BuildContext context) {
-    final uid = _activeUid;
+    final uid = _uid;
     final inShell = !Navigator.of(context).canPop();
-    final canAdd = _useCloudFirestore && uid != null && uid.isNotEmpty;
 
-    return GlassScaffold(
-      title: 'Clients & Partners',
-      actions: [
-        GlassIconButton(
-          icon: Icons.factory_outlined,
-          tooltip: 'Supplier Directory',
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const SupplierDirectoryScreen()),
-          ),
-        ),
-        GlassIconButton(
-          icon: Icons.inventory_2_outlined,
-          tooltip: 'Product Catalog',
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const ProductCatalogScreen()),
-          ),
-        ),
-      ],
-      floatingActionButton: canAdd
-          ? Padding(
-              padding: EdgeInsets.only(bottom: inShell ? 84 : 0),
-              child: FloatingActionButton.extended(
-                onPressed: () => _openCreateForm(uid),
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('Add Client'),
-              ),
-            )
-          : null,
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: Column(
-              children: [
-                TextField(
-                  controller: _searchController,
-                  onChanged: (v) => setState(() => _searchQuery = v),
-                  decoration: InputDecoration(
-                    hintText: 'Search clients',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                    suffixIcon: _searchQuery.isEmpty
-                        ? null
-                        : IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 18),
-                            onPressed: () => setState(() {
-                              _searchController.clear();
-                              _searchQuery = '';
-                            }),
-                          ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                PillTabs(
-                  options: const ['All', 'Importers', 'Exporters', 'Verified'],
-                  selected: _selectedRoleFilter,
-                  onChanged: (v) => setState(() => _selectedRoleFilter = v),
-                ),
+    return ListenableBuilder(
+      listenable: _vm,
+      builder: (context, _) => GlassScaffold(
+        title: 'Clients & Partners',
+        actions: [
+          GlassIconButton(
+            icon: Icons.ios_share_rounded,
+            tooltip: 'Export clients',
+            onPressed: () => exportCsv(
+              context,
+              title: 'Clients',
+              fileName: 'tradelink_clients.csv',
+              header: const [
+                'Company', 'Contact', 'Email', 'Phone', 'Country', 'Role', 'Status',
+                'Trade volume (USD)', 'Deals', 'Rating', 'Verified', 'Payment terms',
+              ],
+              rows: [
+                for (final c in _visible)
+                  [
+                    c.companyName, c.contactPerson, c.email, c.phone, c.country, c.role.label, c.status.label,
+                    c.tradeVolumeUsd, c.totalDeals, c.rating, c.isVerified ? 'Yes' : 'No', c.paymentTerms,
+                  ],
               ],
             ),
           ),
-          Expanded(
-            child: _useCloudFirestore ? _buildFirestoreBody(uid, inShell) : _buildLocalBody(inShell),
+          GlassIconButton(
+            icon: Icons.factory_outlined,
+            tooltip: 'Supplier Directory',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SupplierDirectoryScreen()),
+            ),
+          ),
+          GlassIconButton(
+            icon: Icons.inventory_2_outlined,
+            tooltip: 'Product Catalog',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ProductCatalogScreen()),
+            ),
           ),
         ],
+        floatingActionButton: Padding(
+          padding: EdgeInsets.only(bottom: inShell ? 84 : 0),
+          child: FloatingActionButton.extended(
+            onPressed: () => _openCreateForm(uid),
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Add Client'),
+          ),
+        ),
+        body: AdaptiveContentFrame(
+          maxWidth: 980,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: _searchController,
+                      onChanged: (v) {
+                        setState(() {});
+                        _vm.setSearchQueryDebounced(v);
+                      },
+                      decoration: InputDecoration(
+                        hintText: 'Search clients',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        suffixIcon: _searchController.text.isEmpty && _vm.searchQuery.isEmpty
+                            ? null
+                            : IconButton(
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  _vm.setSearchQuery('');
+                                },
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    DeviceModeNotice(
+                      reason: _fallback?.offlineReason,
+                      onRetry: uid == localUserId ? null : _retryCloud,
+                    ),
+                    PillTabs(
+                      options: const ['All', 'Importers', 'Exporters', 'Verified'],
+                      selected: _vm.roleFilter,
+                      onChanged: _vm.setRoleFilter,
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: _buildClientList(uid, inShell),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -376,38 +327,19 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
     );
   }
 
-  Widget _buildFirestoreBody(String? uid, bool inShell) {
-    if (uid == null || uid.trim().isEmpty) {
-      return _centerMessage(
-        icon: Icons.lock_outline_rounded,
-        title: 'Sign In Required',
-        message: 'Your clients are stored privately in your own account.',
-        action: SizedBox(
-          width: 200,
-          child: GlassButton(
-            label: 'Go to Sign In',
-            onPressed: () => Navigator.pushAndRemoveUntil(
-              context,
-              MaterialPageRoute(builder: (_) => const LoginScreen()),
-              (route) => false,
-            ),
-          ),
-        ),
-      );
-    }
-
+  Widget _buildClientList(String uid, bool inShell) {
     return StreamBuilder<List<FirestoreClient>>(
-      key: ValueKey('clients-stream-$uid-$_streamRetryKey'),
-      stream: _repo.watchClients(uid),
+      key: ValueKey('clients-stream-$uid-${_vm.streamRevision}'),
+      stream: _vm.watchClients(),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return _centerMessage(
             icon: Icons.cloud_off_rounded,
             color: AppColors.alertRed,
             title: 'Unable to Load Clients',
-            message: ClientFirestoreRepository.mapFirestoreError(snapshot.error!),
+            message: ClientListViewModel.mapRepositoryError(snapshot.error!),
             action: TextButton.icon(
-              onPressed: () => setState(() => _streamRetryKey++),
+              onPressed: _vm.retryCloud,
               icon: const Icon(Icons.refresh_rounded, size: 18),
               label: const Text('Retry'),
             ),
@@ -415,30 +347,35 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
         }
 
         if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator(strokeWidth: 2.4));
-        }
-
-        final allClients = snapshot.data ?? [];
-        if (allClients.isEmpty) {
-          return _centerMessage(
-            icon: Icons.people_outline_rounded,
-            title: 'No Clients Added Yet',
-            message: 'Add your first importer or exporter partner.',
+          return SkeletonList(
+            itemCount: 6,
+            padding: _listPadding(inShell),
+            tileHeight: 68,
           );
         }
 
-        final filtered = _applyFilters(allClients);
+        final allClients = snapshot.data ?? [];
+        _visible = _vm.applyFilters(allClients); // what Export writes
+        if (allClients.isEmpty) {
+          return EmptyState(
+            icon: Icons.people_outline_rounded,
+            title: 'No Clients Added Yet',
+            message: 'Add your first importer or exporter partner.',
+            actionLabel: 'Add Client',
+            onAction: () => _openCreateForm(uid),
+          );
+        }
+
+        final filtered = _visible;
         if (filtered.isEmpty) {
           return _centerMessage(
             icon: Icons.search_off_rounded,
             title: 'No matches',
             action: TextButton(
-              onPressed: () => setState(() {
+              onPressed: () {
                 _searchController.clear();
-                _searchQuery = '';
-                _selectedRoleFilter = 'All';
-                _selectedStatusFilter = 'All';
-              }),
+                _vm.clearFilters();
+              },
               child: const Text('Clear Filters'),
             ),
           );
@@ -471,52 +408,6 @@ class _ClientManagementScreenState extends State<ClientManagementScreen> {
               onDelete: () => _confirmAndDeleteFirestoreClient(context, uid, client),
             );
           },
-        );
-      },
-    );
-  }
-
-  Widget _buildLocalBody(bool inShell) {
-    final state = TradeStateInherited.of(context);
-    final q = _searchQuery.toLowerCase();
-    final filtered = state.clients.where((client) {
-      final matchesSearch = client.companyName.toLowerCase().contains(q) ||
-          client.country.toLowerCase().contains(q) ||
-          client.contactPerson.toLowerCase().contains(q);
-      if (!matchesSearch) return false;
-      if (_selectedRoleFilter == 'Importers') return client.role == 'Importer';
-      if (_selectedRoleFilter == 'Exporters') return client.role == 'Exporter';
-      if (_selectedRoleFilter == 'Verified') return client.status == 'Active';
-      return true;
-    }).toList();
-
-    if (filtered.isEmpty) {
-      return _centerMessage(icon: Icons.search_off_rounded, title: 'No clients match your filter.');
-    }
-
-    return ListView.builder(
-      padding: _listPadding(inShell),
-      itemCount: filtered.length,
-      itemBuilder: (context, index) {
-        final client = filtered[index];
-        final initials = client.companyName
-            .split(' ')
-            .where((w) => w.isNotEmpty)
-            .take(2)
-            .map((w) => w[0].toUpperCase())
-            .join();
-        return _ClientRow(
-          key: ValueKey(client.clientId),
-          initials: initials,
-          title: client.companyName,
-          subtitle: '${client.contactPerson} · ${client.country}',
-          isImporter: client.role == 'Importer',
-          verified: client.status == 'Active',
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => ClientProfileScreen(client: client)),
-          ),
-          onDelete: () => _confirmDeleteLocalClient(context, client, state),
         );
       },
     );

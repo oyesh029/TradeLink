@@ -21,19 +21,18 @@ secrets and cannot be automated from the repository.
 
 ## 2. Supabase (Storage, audit trail, reference data)
 
-1. **(you)** Create a project at supabase.com (same region as Firestore).
-2. Authentication → Sign In / Providers → **Third-party auth → Add Firebase**, project id
+1. ✅ Created project `tradelink` (`emaeydzvvemacighuebu`) in `ap-south-1`.
+2. **(you)** Authentication → Sign In / Providers → **Third-party auth → Add Firebase**, project id
    `mad-auth-lab-03`. Supabase recommends giving every Firebase user the custom claim
    `role: "authenticated"` (Firebase Admin SDK `setCustomUserClaims`, or a blocking
    Cloud Function). The policies in the migration also accept tokens without that claim
    as long as they carry a verified Firebase UID — after setup, upload one document from
    the app and check Settings → Cloud & data → Audit trail to confirm.
-3. SQL Editor → run `supabase/migrations/20261219000000_tradelink_init.sql`
-   (or `supabase db push` with the Supabase CLI). This creates `audit_events`,
-   `fx_rates`, `hs_codes`, the private `trade-documents` bucket and all RLS policies.
-4. Project Settings → API → copy the **Project URL** and **publishable (anon) key**.
-5. Copy `env/example.json` to `env/prod.json` and fill in the values. `env/*.json`
-   is git-ignored.
+3. ✅ Applied `supabase/migrations/20261219000000_tradelink_init.sql` (`tradelink_init`),
+   creating `audit_events`, `fx_rates` (6 rows), `hs_codes` (8 rows), the private
+   `trade-documents` bucket (10 MB limit), and hardened RLS policies (0 security advisor issues).
+4. ✅ Wrote git-ignored `env/dev.json` (`APP_ENV=development`) and `env/prod.json`
+   (`APP_ENV=production`) with the live URL and publishable key.
 
 Reference data (FX rates, HS codes) is updated by an admin with the service-role key
 (SQL editor or a scheduled job). The app only reads it.

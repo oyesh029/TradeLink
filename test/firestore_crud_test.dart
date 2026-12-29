@@ -232,13 +232,13 @@ void main() {
       // Empty state displayed initially
       expect(find.text('No Clients Added Yet'), findsOneWidget);
 
-      // Open Create Form
-      await tester.tap(find.text('Add Client'));
+      // Open Create Form (FAB or EmptyState CTA)
+      await tester.tap(find.text('Add Client').first);
       await tester.pumpAndSettle();
       expect(find.byType(ClientFormScreen), findsOneWidget);
 
       // Submit empty form -> validation messages appear
-      final saveButton = find.text('Save Client to Firestore');
+      final saveButton = find.text('Save Client');
       await tester.pumpAndSettle(); // let caret auto-scroll finish
       await tester.ensureVisible(saveButton);
       await tester.pumpAndSettle();
@@ -280,7 +280,7 @@ void main() {
       await tester.enterText(fieldsDup.at(6), '4');
       await tester.enterText(fieldsDup.at(7), '4.5');
 
-      final saveDup = find.text('Save Client to Firestore');
+      final saveDup = find.text('Save Client');
       await tester.pumpAndSettle(); // let caret auto-scroll finish
       await tester.ensureVisible(saveDup);
       await tester.pumpAndSettle();

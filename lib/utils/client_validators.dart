@@ -1,3 +1,5 @@
+import '../core/security/security_service.dart';
+
 /// Input validators and normalization helpers for the Clients & Partners
 /// Cloud Firestore CRUD module.
 class ClientValidators {
@@ -24,6 +26,9 @@ class ClientValidators {
     if (trimmed.isEmpty) {
       return 'Company name is required.';
     }
+    if (SecurityService.hasUnsafeControlChars(trimmed)) {
+      return 'Company name contains unsupported control characters.';
+    }
     if (trimmed.length < 2) {
       return 'Company name must be at least 2 characters.';
     }
@@ -38,6 +43,9 @@ class ClientValidators {
     if (trimmed.isEmpty) {
       return 'Contact person name is required.';
     }
+    if (SecurityService.hasUnsafeControlChars(trimmed)) {
+      return 'Contact person contains unsupported control characters.';
+    }
     if (trimmed.length < 2) {
       return 'Contact person must be at least 2 characters.';
     }
@@ -51,6 +59,9 @@ class ClientValidators {
     final trimmed = (value ?? '').trim();
     if (trimmed.isEmpty) {
       return 'Country & city is required.';
+    }
+    if (SecurityService.hasUnsafeControlChars(trimmed)) {
+      return 'Country & city contains unsupported control characters.';
     }
     if (trimmed.length < 2) {
       return 'Country & city must be at least 2 characters.';
@@ -142,6 +153,9 @@ class ClientValidators {
     final trimmed = (value ?? '').trim();
     if (trimmed.isEmpty) {
       return 'Payment terms are required.';
+    }
+    if (SecurityService.hasUnsafeControlChars(trimmed)) {
+      return 'Payment terms contain unsupported control characters.';
     }
     if (trimmed.length < 2) {
       return 'Payment terms must be at least 2 characters.';

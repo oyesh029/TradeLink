@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tradelink-api
+  labels:
+    app: tradelink-api
+spec:
+  replicas: 3
+  revisionHistoryLimit: 10
+  progressDeadlineSeconds: 120
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: tradelink-api
+  template:
+    metadata:
+      labels:
+        app: tradelink-api
+    spec:
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: api
+          image: ghcr.io/tradelink/api-gateway:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: ENFORCE_STATELESS
+              value: "true"
+            - name: ROUTE_TIMEOUT_MS
+              value: "8000"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-collector:4318"
+          envFrom:
+            - secretRef:
+                name: tradelink-server-secrets
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tradelink-api
+spec:
+  selector:
+    app: tradelink-api
+  ports:
+    - port: 80
+      targetPort: 8080
+  type: ClusterIP

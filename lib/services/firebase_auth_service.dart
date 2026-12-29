@@ -1,7 +1,22 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import '../models/trade_models.dart';
+
+/// Holds an in-progress Firebase Phone OTP verification session.
+class PhoneVerificationSession {
+  const PhoneVerificationSession({
+    this.verificationId,
+    this.confirmationResult,
+    this.autoVerifiedUser,
+  });
+
+  final String? verificationId;
+  final ConfirmationResult? confirmationResult;
+  final User? autoVerifiedUser;
+}
 
 /// User-friendly exception thrown by [FirebaseAuthService].
 class AuthServiceException implements Exception {
@@ -102,7 +117,11 @@ class FirebaseAuthService {
         );
       }
 
-      await user.updateDisplayName(fullName.trim());
+      try {
+        await user.updateDisplayName(fullName.trim());
+      } catch (_) {
+        // Non-fatal: profile doc stores fullName as well.
+      }
 
       // Save user profile metadata under users/{uid} (non-fatal if offline briefly).
       try {
@@ -129,6 +148,179 @@ class FirebaseAuthService {
         'Registration could not be completed. Please check your internet connection.',
         code: 'network-error',
       );
+    }
+  }
+
+  /// Signs in (or registers) a user via Google using Firebase Auth.
+  /// Uses popup on Web and native provider flow on Android/iOS/Desktop.
+  Future<User> signInWithGoogle({UserRole defaultRole = UserRole.agent}) async {
+    try {
+      final provider = GoogleAuthProvider()
+        ..addScope('email')
+        ..addScope('profile');
+      final credential = kIsWeb
+          ? await _auth.signInWithPopup(provider)
+          : await _auth.signInWithProvider(provider);
+      final user = credential.user;
+      if (user == null) {
+        throw const AuthServiceException(
+          'Google sign-in failed. Please try again.',
+          code: 'null-user',
+        );
+      }
+      await _ensureProfileDoc(user, role: defaultRole);
+      return user;
+    } on FirebaseAuthException catch (e) {
+      throw AuthServiceException(mapAuthError(e), code: e.code);
+    } on AuthServiceException {
+      rethrow;
+    } catch (_) {
+      throw const AuthServiceException(
+        'Google sign-in could not be completed. Check your connection and try again.',
+        code: 'google-signin-error',
+      );
+    }
+  }
+
+  /// Starts Firebase Phone Auth OTP verification for an E.164 number (e.g. `+923001234567`).
+  Future<PhoneVerificationSession> startPhoneVerification({
+    required String phoneNumber,
+  }) async {
+    final normalized = phoneNumber.trim().replaceAll(RegExp(r'[\s\-()]'), '');
+    try {
+      if (kIsWeb) {
+        final confirmation = await _auth.signInWithPhoneNumber(normalized);
+        return PhoneVerificationSession(confirmationResult: confirmation);
+      }
+
+      final completer = Completer<PhoneVerificationSession>();
+      await _auth.verifyPhoneNumber(
+        phoneNumber: normalized,
+        timeout: const Duration(seconds: 60),
+        verificationCompleted: (PhoneAuthCredential credential) async {
+          try {
+            final res = await _auth.signInWithCredential(credential);
+            if (!completer.isCompleted && res.user != null) {
+              completer.complete(
+                PhoneVerificationSession(autoVerifiedUser: res.user),
+              );
+            }
+          } catch (e) {
+            if (!completer.isCompleted) completer.completeError(e);
+          }
+        },
+        verificationFailed: (FirebaseAuthException e) {
+          if (!completer.isCompleted) {
+            completer.completeError(
+              AuthServiceException(mapAuthError(e), code: e.code),
+            );
+          }
+        },
+        codeSent: (String verificationId, int? resendToken) {
+          if (!completer.isCompleted) {
+            completer.complete(
+              PhoneVerificationSession(verificationId: verificationId),
+            );
+          }
+        },
+        codeAutoRetrievalTimeout: (String verificationId) {
+          if (!completer.isCompleted) {
+            completer.complete(
+              PhoneVerificationSession(verificationId: verificationId),
+            );
+          }
+        },
+      );
+      return await completer.future.timeout(
+        const Duration(seconds: 30),
+        onTimeout: () => throw const AuthServiceException(
+          'Phone verification timed out. Please try again.',
+          code: 'timeout',
+        ),
+      );
+    } on FirebaseAuthException catch (e) {
+      throw AuthServiceException(mapAuthError(e), code: e.code);
+    } on AuthServiceException {
+      rethrow;
+    } catch (_) {
+      throw const AuthServiceException(
+        'Could not send verification code. Check your internet connection and Firebase Phone Auth setup.',
+        code: 'phone-auth-error',
+      );
+    }
+  }
+
+  /// Completes Phone Auth using the 6-digit OTP code from SMS.
+  Future<User> confirmPhoneOtp({
+    required PhoneVerificationSession session,
+    required String smsCode,
+    UserRole defaultRole = UserRole.agent,
+  }) async {
+    try {
+      if (session.autoVerifiedUser != null) {
+        return session.autoVerifiedUser!;
+      }
+      final UserCredential credential;
+      if (session.confirmationResult != null) {
+        credential = await session.confirmationResult!.confirm(smsCode.trim());
+      } else if (session.verificationId != null) {
+        final phoneCred = PhoneAuthProvider.credential(
+          verificationId: session.verificationId!,
+          smsCode: smsCode.trim(),
+        );
+        credential = await _auth.signInWithCredential(phoneCred);
+      } else {
+        throw const AuthServiceException(
+          'Verification session expired. Please request a new code.',
+          code: 'session-expired',
+        );
+      }
+      final user = credential.user;
+      if (user == null) {
+        throw const AuthServiceException(
+          'Phone sign-in failed. Please try again.',
+          code: 'null-user',
+        );
+      }
+      await _ensureProfileDoc(user, role: defaultRole);
+      return user;
+    } on FirebaseAuthException catch (e) {
+      throw AuthServiceException(mapAuthError(e), code: e.code);
+    } on AuthServiceException {
+      rethrow;
+    } catch (_) {
+      throw const AuthServiceException(
+        'Invalid or expired code. Please try again.',
+        code: 'otp-verify-error',
+      );
+    }
+  }
+
+  /// Creates `users/{uid}` if missing (for Google/email-bearing accounts).
+  Future<void> _ensureProfileDoc(User user, {required UserRole role}) async {
+    final email = user.email?.trim() ?? '';
+    if (email.length < 5 || !email.contains('@')) return;
+    try {
+      final ref = _firestore.collection('users').doc(user.uid);
+      final existing = await ref.get();
+      if (existing.exists) return;
+      final rawName = (user.displayName?.trim().isNotEmpty == true)
+          ? user.displayName!.trim()
+          : email.split('@').first;
+      final safeName = rawName.length < 2
+          ? 'TradeLink User'
+          : (rawName.length > 60 ? rawName.substring(0, 60) : rawName);
+      await ref.set({
+        'fullName': safeName,
+        'email': email,
+        'phone': (user.phoneNumber ?? '').trim(),
+        'companyName': 'TradeLink International',
+        'role': role.name,
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {
+      // Non-fatal: Auth session already succeeded.
     }
   }
 
@@ -179,6 +371,28 @@ class FirebaseAuthService {
     );
   }
 
+  /// Updates the signed-in Firebase user's password.
+  /// Throws [AuthServiceException] with `requires-recent-login` if re-auth is needed.
+  Future<void> updateCurrentUserPassword(String newPassword) async {
+    final user = currentUser;
+    if (user == null) {
+      throw const AuthServiceException(
+        'Please sign in again before updating your password.',
+        code: 'unauthenticated',
+      );
+    }
+    try {
+      await user.updatePassword(newPassword);
+    } on FirebaseAuthException catch (e) {
+      throw AuthServiceException(mapAuthError(e), code: e.code);
+    } catch (_) {
+      throw const AuthServiceException(
+        'Could not update password. Please check your connection and try again.',
+        code: 'network-error',
+      );
+    }
+  }
+
   /// Sends a password reset email via Firebase Auth.
   Future<void> sendPasswordResetEmail(String email) async {
     try {
@@ -204,14 +418,15 @@ class FirebaseAuthService {
   }
 
   /// Translates Firebase Authentication error codes into clear user messages.
+  /// Unifies credential errors to prevent account enumeration (CWE-204).
   static String mapAuthError(FirebaseAuthException e) {
     switch (e.code) {
       case 'user-not-found':
-        return 'No account found with this email. Please register as a new user.';
       case 'wrong-password':
-        return 'Incorrect password. Please try again.';
       case 'invalid-credential':
         return 'Invalid email or password. If you are new, please register first.';
+      case 'requires-recent-login':
+        return 'For your security, please sign out and sign in again before changing your password.';
       case 'invalid-email':
         return 'Please enter a valid email address.';
       case 'email-already-in-use':
@@ -225,9 +440,26 @@ class FirebaseAuthService {
       case 'network-request-failed':
         return 'No internet connection. Please connect to the internet and try again.';
       case 'operation-not-allowed':
-        return 'Email/Password sign-in is not enabled in Firebase Console yet.';
+        return 'This sign-in method is not enabled in Firebase Console yet.';
+      case 'unauthorized-domain':
+        return 'This domain is not authorized in Firebase Console (add it under Authentication → Settings → Authorized domains).';
+      case 'popup-closed-by-user':
+      case 'canceled-popup-request':
+        return 'Google sign-in popup was closed before completing.';
+      case 'popup-blocked':
+        return 'Sign-in popup was blocked by the browser. Please allow popups and try again.';
+      case 'account-exists-with-different-credential':
+        return 'An account already exists with this email using a different sign-in method.';
+      case 'invalid-phone-number':
+        return 'Enter a valid international phone number (e.g. +923001234567).';
+      case 'invalid-verification-code':
+        return 'The 6-digit verification code is incorrect.';
+      case 'session-expired':
+        return 'The verification code has expired. Please request a new one.';
+      case 'missing-client-identifier':
+        return 'Phone Auth requires SHA-1/reCAPTCHA configuration in Firebase Console.';
       default:
-        return e.message ?? 'Authentication failed. Please try again.';
+        return 'Authentication failed. Please try again.';
     }
   }
 }

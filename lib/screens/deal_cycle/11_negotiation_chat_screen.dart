@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../models/trade_models.dart';
@@ -7,7 +8,7 @@ import '../../theme/app_colors.dart';
 import '../../widgets/glass/glass.dart';
 import '12_orders_screen.dart';
 
-/// Module 11: Negotiation chat — bubbles, inline counter-offers, one input.
+/// Module 11: Negotiation chat — bubbles, inline counter-offers, quick replies.
 class NegotiationChatScreen extends StatefulWidget {
   const NegotiationChatScreen({super.key});
 
@@ -17,28 +18,54 @@ class NegotiationChatScreen extends StatefulWidget {
 
 class _NegotiationChatScreenState extends State<NegotiationChatScreen> {
   final _textController = TextEditingController();
+  final _scrollController = ScrollController();
+
+  static const _quickReplies = [
+    'Confirm CIF Incoterms',
+    'Share revised quote',
+    'Approve packing list',
+    'Confirm vessel ETA',
+  ];
 
   @override
   void dispose() {
     _textController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
-  void _sendMessage() {
-    final text = _textController.text.trim();
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      _scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  void _sendMessage([String? preset]) {
+    final text = (preset ?? _textController.text).trim();
     if (text.isEmpty) return;
+    HapticFeedback.lightImpact();
     TradeStateInherited.of(context).sendChatMessage(text);
-    _textController.clear();
+    if (preset == null) _textController.clear();
+    _scrollToBottom();
   }
 
   @override
   Widget build(BuildContext context) {
     final state = TradeStateInherited.of(context);
     final messages = state.chatMessages;
+    final clientName = state.currentQuotation.clientName.trim();
+    final isBlankQuote = state.currentQuotation.items.isEmpty &&
+        (clientName.isEmpty || clientName == 'New client');
+    final subtitle = isBlankQuote ? 'No active quote' : clientName;
 
     return GlassScaffold(
       title: 'Negotiation',
-      subtitle: state.currentQuotation.clientName,
+      subtitle: subtitle,
       actions: [
         GlassIconButton(
           icon: Icons.receipt_long_outlined,
@@ -49,13 +76,39 @@ class _NegotiationChatScreenState extends State<NegotiationChatScreen> {
       body: Column(
         children: [
           Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
-              itemCount: messages.length,
-              itemBuilder: (context, i) => _Bubble(
-                message: messages[i],
-                onAccept: (id) => state.acceptCounterOffer(id),
-              ),
+            child: messages.isEmpty
+                ? const EmptyState(
+                    icon: Icons.forum_outlined,
+                    message: 'No messages yet. Start a trade negotiation below.',
+                  )
+                : ListView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                    itemCount: messages.length,
+                    itemBuilder: (context, i) => _Bubble(
+                      message: messages[i],
+                      onAccept: (id) {
+                        HapticFeedback.mediumImpact();
+                        state.acceptCounterOffer(id);
+                        showGlassToast(context, 'Counter-offer accepted');
+                      },
+                    ),
+                  ),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Row(
+              children: [
+                for (final chip in _quickReplies)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ActionChip(
+                      label: Text(chip, style: const TextStyle(fontSize: 12)),
+                      onPressed: () => _sendMessage(chip),
+                    ),
+                  ),
+              ],
             ),
           ),
           SafeArea(
@@ -72,7 +125,12 @@ class _NegotiationChatScreenState extends State<NegotiationChatScreen> {
                   ),
                 ),
                 const SizedBox(width: 10),
-                GlassIconButton(icon: Icons.arrow_upward_rounded, tooltip: 'Send', size: 50, onPressed: _sendMessage),
+                GlassIconButton(
+                  icon: Icons.arrow_upward_rounded,
+                  tooltip: 'Send',
+                  size: 50,
+                  onPressed: _sendMessage,
+                ),
               ],
             ),
           ),

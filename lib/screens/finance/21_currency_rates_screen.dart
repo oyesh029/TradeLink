@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../../models/trade_models.dart';
 import '../../state/trade_state.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/glass/glass.dart';
+import '../../widgets/glass/smooth_motion.dart';
 
-/// Module 21: FX — one converter and a clean rate list.
+/// Module 21: FX — live converter with quick-amount chips and a clean rate list.
 class CurrencyRatesScreen extends StatefulWidget {
   const CurrencyRatesScreen({super.key});
 
@@ -15,6 +18,8 @@ class CurrencyRatesScreen extends StatefulWidget {
 
 class _CurrencyRatesScreenState extends State<CurrencyRatesScreen> {
   final _amount = TextEditingController(text: '1000');
+  static final _fmt = NumberFormat('#,##0.00');
+  static const _presets = <int>[1000, 10000, 50000, 100000];
   String? _code;
 
   @override
@@ -33,46 +38,83 @@ class _CurrencyRatesScreenState extends State<CurrencyRatesScreen> {
       );
     }
     final selected = rates.firstWhere((r) => r.code == _code, orElse: () => rates.first);
-    final usd = double.tryParse(_amount.text) ?? 0;
+    final usd = double.tryParse(_amount.text.replaceAll(',', '')) ?? 0;
 
     return GlassScaffold(
       title: 'FX Rates',
       body: ListView(
         padding: Glass.pagePadding,
         children: [
-          GlassCard(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: _amount,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(labelText: 'Amount in USD', prefixText: '\$ '),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  '${selected.symbol} ${(usd * selected.rateToUsd).toStringAsFixed(2)}',
-                  style: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, letterSpacing: -1, color: Glass.text(context)),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${selected.name} · 1 USD = ${selected.rateToUsd} ${selected.code}',
-                  style: TextStyle(fontSize: 12.5, color: Glass.muted(context)),
-                ),
-                const SizedBox(height: 14),
-                PillTabs(
-                  options: [for (final r in rates) r.code],
-                  selected: selected.code,
-                  onChanged: (v) => setState(() => _code = v),
-                ),
-              ],
+          SmoothReveal(
+            child: GlassCard(
+              tint: Glass.accent(context),
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: _amount,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(labelText: 'Amount in USD', prefixText: '\$ '),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final p in _presets)
+                        ActionChip(
+                          label: Text('\$${p ~/ 1000}K', style: const TextStyle(fontSize: 12)),
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            setState(() => _amount.text = '$p');
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '${selected.symbol} ${_fmt.format(usd * selected.rateToUsd)}',
+                      style: TextStyle(
+                        fontSize: 30,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -1,
+                        color: Glass.text(context),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${selected.name} · 1 USD = ${selected.rateToUsd} ${selected.code}',
+                    style: TextStyle(fontSize: 12.5, color: Glass.muted(context)),
+                  ),
+                  const SizedBox(height: 14),
+                  PillTabs(
+                    options: [for (final r in rates) r.code],
+                    selected: selected.code,
+                    onChanged: (v) {
+                      HapticFeedback.selectionClick();
+                      setState(() => _code = v);
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 10),
           const SectionHeader('Today'),
-          for (final r in rates) _RateRow(rate: r, onTap: () => setState(() => _code = r.code)),
+          for (final r in rates)
+            _RateRow(
+              rate: r,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() => _code = r.code);
+              },
+            ),
         ],
       ),
     );
